@@ -1,7 +1,13 @@
-# Watch Video QA (`watch-video` v0.2.0)
+<p align="center">
+  <img src="./assets/logo.svg" width="108" height="108" alt="Watch Video QA Logo" />
+</p>
 
-> Dual-engine **video + audio** recording & slow-motion QA plugin for **Google Antigravity / Gemini**.  
-> 让 Gemini 原生“看视频 + 听声音 + 查慢动作 + 看波形图”，精准捕捉动画闪烁、卡顿掉帧、布局抖动、音效缺失、削波爆音与音画不同步。
+<h1 align="center">Watch Video QA (<code>watch-video</code> v0.2.0)</h1>
+
+<p align="center">
+  <strong>Dual-engine video &amp; audio recording + slow-motion visual QA plugin for Google Antigravity / Gemini.</strong><br/>
+  让 Gemini 原生“看视频 + 听声音 + 查慢动作 + 看波形图”，精准捕捉动画闪烁、卡顿掉帧、布局抖动、音效缺失、削波爆音与音画不同步。
+</p>
 
 ## 核心特性（v0.2.0）
 
