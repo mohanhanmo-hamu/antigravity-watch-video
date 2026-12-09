@@ -1,31 +1,28 @@
-<p align="center">
+<div align="center">
   <img src="./assets/logo.svg" width="112" height="112" alt="Watch Video QA Logo" />
-</p>
+  <h1>Antigravity Watch Video (<code>watch-video</code>)</h1>
+  <p>
+    <strong>Dual-engine video &amp; audio recording + slow-motion QA plugin for Google Antigravity &amp; Gemini.</strong><br/>
+    Give AI agents real eyes &amp; ears — natively watch test recordings, listen to UI audio, inspect 6&times; slow-motion clips, 4&times;4 timestamped contact sheets, and audio clipping waveforms.
+  </p>
 
-<h1 align="center">Antigravity Watch Video (<code>watch-video</code> v0.2.0)</h1>
+  <p>
+    <strong>English</strong> &nbsp;|&nbsp; <a href="./README.zh-CN.md">简体中文</a>
+  </p>
 
-<p align="center">
-  <strong>Dual-engine video &amp; audio recording + slow-motion QA plugin for Google Antigravity &amp; Gemini.</strong><br/>
-  Give AI agents real eyes &amp; ears — natively watch test videos, listen to UI audio, inspect 6&times; slow-motion clips, 4&times;4 timestamped contact sheets, and audio clipping waveforms.
-</p>
-
-<p align="center">
-  <em>面向 Google Antigravity / Gemini 的双引擎“看视频 + 听声音”视觉与音频 QA 插件：打破低频截图与 1 FPS 视频采样盲区，精准抓出瞬态闪屏、卡顿掉帧、布局抖动、音效缺失与削波爆音。</em>
-</p>
-
-<p align="center">
-  <a href="#why-watch-video-qa">Why?</a> &bull;
-  <a href="#visual--audio-proof">Live Proof</a> &bull;
-  <a href="#quick-start--快速安装">Quick Start</a> &bull;
-  <a href="#mcp-tools-14">14 MCP Tools</a> &bull;
-  <a href="#中文说明">中文说明</a>
-</p>
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <img src="https://img.shields.io/badge/Version-0.2.0-indigo.svg" alt="Version 0.2.0" />
+    <img src="https://img.shields.io/badge/Antigravity-Plugin%20(MCP%20%2B%20Skill%20%2B%20Rule)-purple.svg" alt="Antigravity Plugin" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Cross Platform" />
+  </p>
+</div>
 
 ---
 
 ## Why Watch Video QA?
 
-Static screenshots only check **settled states** — they miss transient animation defects. Even standard browser video recorders fail AI agents because multimodal models typically sample normal-speed video at **~1 FPS**, allowing 100ms–500ms flickers, jank, or layout jumps to fall completely between sampled frames.
+Static screenshots only verify **settled states** — they miss transient animation defects. Even standard browser video recorders fail AI agents because multimodal models typically sample normal-speed video at **~1 FPS**, allowing 100ms–500ms flickers, jank, or layout jumps to fall completely between sampled frames.
 
 | Capability | Low-Freq Screenshots | `@playwright/mcp` Video | Desktop Recorder MCPs | **Watch Video QA (`v0.2.0`)** |
 | :--- | :---: | :---: | :---: | :---: |
@@ -46,7 +43,7 @@ Static screenshots only check **settled states** — they miss transient animati
 Captured end-to-end against [`test/fixtures/animation-bug-lab.html`](./test/fixtures/animation-bug-lab.html) using `npm test`:
 
 ### 1. Catching a 140ms Flash + 120px Jump Bug Missed by 1&times; Video
-At real-time 1&times; playback (1 FPS sampling), frame `00:00` shows the idle dashboard and frame `00:01` shows the settled modal — **the 140ms crimson flash & leftward jump fell completely between frames**. Running `inspect_clip(slowFactor: 6, includeContactSheet: true)` immediately exposed every single glitch frame with original millisecond timestamps (`t=0.955s`–`1.305s`):
+At real-time 1&times; playback (~1 FPS sampling), frame `00:00` shows the idle dashboard and frame `00:01` shows the settled modal — **the 140ms crimson flash & leftward jump fell completely between frames**. Running `inspect_clip(slowFactor: 6, includeContactSheet: true)` immediately exposed every single glitch frame with original millisecond timestamps (`t=0.955s`–`1.305s`):
 
 ![4x4 Contact Sheet catching 140ms crimson flash and horizontal jump](./assets/docs/contact-sheet-bug-demo.png)
 
@@ -57,45 +54,83 @@ With `recordAudio: true` in headless Chrome, all 3 Web Audio SFX events were cap
 
 ---
 
-## Quick Start / 快速安装
+## Installation
 
 ### Prerequisites
 - **Node.js &ge; 20**
-- Any Chromium browser already installed (Chrome, Edge, Brave, or Playwright Chromium) — **zero extra browser or Playwright FFmpeg downloads required** (`ffmpeg-static`, `ffprobe-static`, and Windows WASAPI Loopback are all bundled).
+- Any Chromium browser already installed (Chrome, Edge, Brave, or Playwright Chromium) — **no separate browser or Playwright FFmpeg download needed** (`ffmpeg-static`, `ffprobe-static`, and Windows WASAPI Loopback are all bundled).
 
-### 1. Clone & Install
+Choose whichever installation method fits your workflow:
 
-```bash
-git clone https://github.com/mohanhanmo-hamu/antigravity-watch-video.git watch_video
-cd watch_video
+### Option 1: Direct Global Install for Antigravity *(Recommended, 1 Command)*
+
+Clone straight into Antigravity's global plugins folder and install npm dependencies — no extra scripts required:
+
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/mohanhanmo-hamu/antigravity-watch-video.git "$HOME\.gemini\config\plugins\watch-video"
+cd "$HOME\.gemini\config\plugins\watch-video"
 npm install
 ```
 
-### 2. Enable Globally in Antigravity
+**macOS / Linux:**
+```bash
+git clone https://github.com/mohanhanmo-hamu/antigravity-watch-video.git ~/.gemini/config/plugins/watch-video
+cd ~/.gemini/config/plugins/watch-video && npm install
+```
 
-- **Windows (PowerShell)**:
-  ```powershell
-  .\scripts\install-global.ps1
-  # Uninstall anytime: .\scripts\install-global.ps1 -Uninstall
-  ```
-- **macOS / Linux**:
-  ```bash
-  ln -s "$(pwd)" ~/.gemini/config/plugins/watch-video
-  ```
+> Antigravity discovers it automatically on the next conversation turn — no restart required.  
+> *(Note: on Windows, avoid directory junctions/symlinks inside `~/.gemini/config/plugins/`, as Antigravity's plugin scanner skips reparse points. If developing from a separate local repo, run `.\scripts\install-global.ps1` to mirror changes into the global plugin folder.)*
 
-Antigravity automatically discovers and loads `watch-video` (its 14 MCP tools, `watch-video` Skill, and `AGENTS.md` routing rule) on the next conversation turn — no restart required.
+### Option 2: Install via Antigravity CLI (`agy`)
 
-### 3. Run End-to-End Verification
+If you use the Antigravity CLI:
 
 ```bash
-npm test
+agy plugin install https://github.com/mohanhanmo-hamu/antigravity-watch-video
+cd ~/.gemini/config/plugins/watch-video && npm install
+```
+
+### Option 3: One-Prompt Install Inside Antigravity
+
+Simply tell Antigravity in chat:
+
+```text
+Clone https://github.com/mohanhanmo-hamu/antigravity-watch-video into ~/.gemini/config/plugins/watch-video and run npm install
+```
+
+### Option 4: Workspace-Scoped Install (Per-Project / Team Sharing)
+
+Clone into your project's `.agents/plugins/watch-video` and run `npm install`, or reference an external plugins folder from `.agents/plugins.json`:
+
+```json
+{
+  "entries": [
+    { "path": "path/to/plugins-parent-dir" }
+  ]
+}
+```
+
+### Option 5: Standalone MCP Server (Claude Desktop / Cursor / Gemini CLI / Any MCP Client)
+
+Clone anywhere, run `npm install`, and register the stdio server in your client's MCP config:
+
+```json
+{
+  "mcpServers": {
+    "watch-video": {
+      "command": "node",
+      "args": ["/absolute/path/to/antigravity-watch-video/src/mcp-server.mjs"]
+    }
+  }
+}
 ```
 
 ---
 
 ## Quality Presets & Audio Modes
 
-The AI agent can autonomously choose capture quality, framerate, duration, and audio recording per test:
+The agent can autonomously pick capture quality, framerate, duration, and audio recording per test:
 
 | Preset (`qualityPreset`) | Resolution | FPS | CRF | Best For |
 | :--- | :--- | :---: | :---: | :--- |
@@ -105,11 +140,11 @@ The AI agent can autonomously choose capture quality, framerate, duration, and a
 | `ultra` | `1920x1080` | `60` | `16` | 60fps micro-animations, Canvas/WebGL shaders, fast motion |
 
 - **Web Audio**: Pass `recordAudio: true` to `start_web_recording` or `record_timed` to capture `AudioContext` + `<audio>`/`<video>` headlessly without leaking system audio.
-- **Desktop Audio**: Pass `audioMode: "system"` (Windows WASAPI Loopback / Linux PulseAudio `*.monitor`), `"mic"`, or `"dshow"` (with `list_audio_devices`).
+- **Desktop Audio**: Pass `audioMode: "system"` (Windows WASAPI Loopback / Linux PulseAudio `*.monitor`), `"mic"`, or `"dshow"` (discover devices via `list_audio_devices`).
 
 ---
 
-## MCP Tools (14)
+## MCP Tools Reference (14 Tools)
 
 | Tool | Engine / Role | Description |
 | :--- | :--- | :--- |
@@ -130,20 +165,22 @@ The AI agent can autonomously choose capture quality, framerate, duration, and a
 
 ---
 
-## 中文说明
+## Environment Variables (Optional)
 
-### 插件解决了什么痛点？
-1. **静态/低频截图看不见动效过程**：弹窗闪屏、缓动跳变、掉帧卡顿、层叠穿透和布局抖动往往只出现在过渡中的 100ms–500ms，稳态截图完全正常。
-2. **原速录屏仍会被 ~1 FPS 采样漏掉**：把原速视频直接喂给模型，短促闪屏依然会落在两帧采样缝隙里。本插件通过 `inspect_clip` 先烧录原片毫秒时间戳再做 **4×–20× 慢动作拉伸** + **4×4 关键帧拼图**，把瞬态缺陷 100% 暴露出来。
-3. **支持原生“听声音”验收**：Web 引擎可在无头浏览器内干净抓取网页音效与 `<video>/<audio>`；Desktop 引擎在 Windows 下自带零依赖 **WASAPI Loopback** 系统扬声器回环录音（无需开启“立体声混音”），并自动生成响度/削波/静音报告与可视化波形图，直接通过 Antigravity 内置 `read_file` 看视频、听音频、查波形。
+- `WATCH_VIDEO_BROWSER_PATH`: Custom Chrome / Edge / Chromium executable path
+- `WATCH_VIDEO_FFMPEG_PATH` / `WATCH_VIDEO_FFPROBE_PATH`: Custom FFmpeg / FFprobe binary path
+- `WATCH_VIDEO_OUTPUT_DIR`: Override default recordings output directory
 
-### 环境变量（可选）
-- `WATCH_VIDEO_BROWSER_PATH`：自定义 Chrome / Edge / Chromium 可执行文件路径
-- `WATCH_VIDEO_FFMPEG_PATH` / `WATCH_VIDEO_FFPROBE_PATH`：自定义 FFmpeg / FFprobe 路径
-- `WATCH_VIDEO_OUTPUT_DIR`：自定义录制产物默认保存目录
+## Testing & Development
+
+```bash
+npm test
+```
+
+Runs the end-to-end MCP stdio smoke test against `test/fixtures/animation-bug-lab.html`, verifying all 14 MCP tools, Web Audio capture & clipping detection, 6&times; slow-motion + 4&times;4 contact sheet + `0.5&times;` audio export, `draft` preset timed capture, and Windows WASAPI Loopback recording.
 
 ---
 
 ## License
 
-MIT &copy; 2026 — See [LICENSE](./LICENSE) and [CHANGELOG.md](./CHANGELOG.md).
+MIT &copy; 2026 [mohanhanmo-hamu](https://github.com/mohanhanmo-hamu) — See [LICENSE](./LICENSE) and [CHANGELOG.md](./CHANGELOG.md).
