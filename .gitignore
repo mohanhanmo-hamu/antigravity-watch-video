@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Runtime recordings & generated test artifacts
+recordings/
+.watch-video-recordings/
+test/output/
+*.mp4
+*.webm
+*.mkv
+*.avi
+*.mov
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.env
+.env.local

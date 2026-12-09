@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="55%" stop-color="#312E81"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#F472B6"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer badge with ~10% transparent margin baked in -->
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#bgGrad)" stroke="url(#accentGrad)" stroke-width="3.5"/>
+  <!-- Film sprocket ticks top & bottom -->
+  <g fill="#94A3B8" opacity="0.65">
+    <rect x="28" y="23" width="9" height="5" rx="2"/>
+    <rect x="44" y="23" width="9" height="5" rx="2"/>
+    <rect x="60" y="23" width="9" height="5" rx="2"/>
+    <rect x="76" y="23" width="9" height="5" rx="2"/>
+    <rect x="28" y="100" width="9" height="5" rx="2"/>
+    <rect x="44" y="100" width="9" height="5" rx="2"/>
+    <rect x="60" y="100" width="9" height="5" rx="2"/>
+    <rect x="76" y="100" width="9" height="5" rx="2"/>
+  </g>
+  <!-- REC indicator dot -->
+  <circle cx="96" cy="26" r="5" fill="#F43F5E"/>
+  <circle cx="96" cy="26" r="8" fill="#F43F5E" opacity="0.28"/>
+  <!-- Stylized Gemini Eye contour -->
+  <path d="M26 64 C38 43, 90 43, 102 64 C90 85, 38 85, 26 64 Z"
+        fill="#0F172A" fill-opacity="0.72" stroke="url(#accentGrad)" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Play iris -->
+  <circle cx="64" cy="64" r="16" fill="url(#accentGrad)" opacity="0.22"/>
+  <path d="M58 53 L76 64 L58 75 Z" fill="#F8FAFC" stroke="#38BDF8" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

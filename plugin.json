@@ -1,0 +1,12 @@
+{
+  "name": "watch-video",
+  "displayName": "Watch Video QA",
+  "version": "0.1.0",
+  "description": "Dual-engine video recording and slow-motion visual QA plugin (Playwright for Web + FFmpeg for Desktop/Windows) enabling Gemini to natively watch test recordings and catch animation, transition, and video playback bugs.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "录制 http://localhost:3000 的交互动画流程，用慢动作切片排查闪烁、卡顿或布局抖动 Bug",
+    "列出当前桌面窗口并录制指定应用的操作过程，播放给 Gemini 做视觉流畅度验收",
+    "检查当前环境的录屏与浏览器后端状态（check_environment）并跑一次动画录制诊断"
+  ]
+}
