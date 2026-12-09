@@ -1,7 +1,7 @@
 {
   "name": "antigravity-watch-video",
-  "version": "0.2.0",
-  "description": "Dual-engine (Playwright Web + FFmpeg/WASAPI Desktop) video & audio recording and slow-motion visual QA plugin for Antigravity / Gemini.",
+  "version": "0.3.0",
+  "description": "Dual-engine (Playwright CDP Web + Zero-Focus Background HWND / Per-PID WASAPI Desktop) video & audio QA plugin with opt-in MCP App player for Antigravity / Gemini.",
   "license": "MIT",
   "author": "mohanhanmo-hamu <https://github.com/mohanhanmo-hamu>",
   "homepage": "https://github.com/mohanhanmo-hamu/antigravity-watch-video",
@@ -16,13 +16,18 @@
   },
   "scripts": {
     "start": "node src/mcp-server.mjs",
+    "build:ui": "node scripts/build-ui.mjs",
     "test": "node test/smoke-test.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "ffmpeg-static": "^5.2.0",
     "ffprobe-static": "^3.1.0",
     "playwright-core": "^1.52.0",
     "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }
