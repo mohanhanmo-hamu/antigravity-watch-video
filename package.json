@@ -1,7 +1,14 @@
 {
-  "name": "watch-video-plugin",
+  "name": "antigravity-watch-video",
   "version": "0.2.0",
   "description": "Dual-engine (Playwright Web + FFmpeg/WASAPI Desktop) video & audio recording and slow-motion visual QA plugin for Antigravity / Gemini.",
+  "license": "MIT",
+  "author": "mohanhanmo-hamu <https://github.com/mohanhanmo-hamu>",
+  "homepage": "https://github.com/mohanhanmo-hamu/antigravity-watch-video",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mohanhanmo-hamu/antigravity-watch-video.git"
+  },
   "type": "module",
   "main": "src/mcp-server.mjs",
   "engines": {

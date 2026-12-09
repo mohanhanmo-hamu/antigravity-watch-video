@@ -4,6 +4,15 @@
   "version": "0.2.0",
   "description": "Dual-engine video & audio QA plugin (Playwright CDP Web + FFmpeg/WASAPI Desktop) with quality presets, timed capture, slow-motion clips, contact sheets, and audio waveform diagnostics for Gemini native inspection.",
   "logo": "assets/logo.svg",
+  "author": {
+    "name": "mohanhanmo-hamu",
+    "url": "https://github.com/mohanhanmo-hamu"
+  },
+  "homepage": "https://github.com/mohanhanmo-hamu/antigravity-watch-video",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mohanhanmo-hamu/antigravity-watch-video.git"
+  },
   "suggestedPrompts": [
     "用 high 画质录制 http://localhost:3000 的交互动画与音效，通过慢动作切片和音频波形排查视觉与声音 Bug",
     "列出当前桌面窗口和音频设备，带系统声音录制指定应用 8 秒并交给 Gemini 做音画同步验收",

@@ -1,72 +1,149 @@
 <p align="center">
-  <img src="./assets/logo.svg" width="108" height="108" alt="Watch Video QA Logo" />
+  <img src="./assets/logo.svg" width="112" height="112" alt="Watch Video QA Logo" />
 </p>
 
-<h1 align="center">Watch Video QA (<code>watch-video</code> v0.2.0)</h1>
+<h1 align="center">Antigravity Watch Video (<code>watch-video</code> v0.2.0)</h1>
 
 <p align="center">
-  <strong>Dual-engine video &amp; audio recording + slow-motion visual QA plugin for Google Antigravity / Gemini.</strong><br/>
-  让 Gemini 原生“看视频 + 听声音 + 查慢动作 + 看波形图”，精准捕捉动画闪烁、卡顿掉帧、布局抖动、音效缺失、削波爆音与音画不同步。
+  <strong>Dual-engine video &amp; audio recording + slow-motion QA plugin for Google Antigravity &amp; Gemini.</strong><br/>
+  Give AI agents real eyes &amp; ears — natively watch test videos, listen to UI audio, inspect 6&times; slow-motion clips, 4&times;4 timestamped contact sheets, and audio clipping waveforms.
 </p>
 
-## 核心特性（v0.2.0）
+<p align="center">
+  <em>面向 Google Antigravity / Gemini 的双引擎“看视频 + 听声音”视觉与音频 QA 插件：打破低频截图与 1 FPS 视频采样盲区，精准抓出瞬态闪屏、卡顿掉帧、布局抖动、音效缺失与削波爆音。</em>
+</p>
 
-- **双引擎录屏 + 录音**
-  - **Web 引擎（Playwright + CDP `Page.startScreencast` + 页面内 Audio Hook）**：后台无头运行、零遮挡、无需单独下载 Playwright FFmpeg；内置无侵入 Shadow DOM 视觉探针（虚拟光标、点击涟漪、实时 `rAF` 毫秒时钟/FPS HUD、步骤横幅）以及**页面内音频捕获**（`recordAudio: true` 可在无头模式下干净录制 `AudioContext` 与 `<audio>`/`<video>` 音轨，不串入本机其他软件声音）。
-  - **Desktop 引擎（FFmpeg `gdigrab` / `avfoundation` / `x11grab` + 系统回环录音）**：支持全屏、自定义区域、DPI 感知窗口边界录制（Windows 默认 `window_bounds` 防 Electron/GPU 黑屏），**Windows 内置零依赖 WASAPI Loopback 捕获扬声器系统音频**（无需启用“立体声混音”），同时支持 `dshow` / `avfoundation` / `pulse` 麦克风或虚拟声卡设备。
-- **模型自主选画质、帧率与时长**
-  - 4 档画质预设 `qualityPreset`（同时支持单项参数覆盖）：
-    - `draft`：`854×480` / `15fps` / `crf 28`（长流程低 Token）
-    - `balanced`：`1280×720` / `30fps` / `crf 23`（默认日常 QA）
-    - `high`：`1600×900` / `30fps` / `crf 19`（细腻字体/微动效）
-    - `ultra`：`1920×1080` / `60fps` / `crf 16`（60fps 高帧率动效/WebGL）
-  - 支持一次性定时录制工具 `record_timed`（直接传 `durationSec` 一步录完并导出）与多轮交互录制（`start_*` → `run_web_actions` → `stop_recording`）。
-- **打破 1 FPS 视觉与听觉盲区**
-  - `inspect_clip`：任意 `[startSec, endSec]` 区间导出 **4×–20× 慢动作 MP4（带原片真实毫秒时间戳烧录）+ N×M 关键帧 Contact Sheet PNG + 独立切片 MP3（支持 `atempo=0.5` 保音调慢听）+ 片段波形图**。
-  - `analyze_audio`：FFmpeg `volumedetect` / `silencedetect` 自动检测平均/峰值响度、削波爆音（`possibleClipping`）、静音区间与精确有声时段，并渲染高对比度波形图 `waveform.png`。
+<p align="center">
+  <a href="#why-watch-video-qa">Why?</a> &bull;
+  <a href="#visual--audio-proof">Live Proof</a> &bull;
+  <a href="#quick-start--快速安装">Quick Start</a> &bull;
+  <a href="#mcp-tools-14">14 MCP Tools</a> &bull;
+  <a href="#中文说明">中文说明</a>
+</p>
 
-## 快速安装与启用
+---
 
-```powershell
+## Why Watch Video QA?
+
+Static screenshots only check **settled states** — they miss transient animation defects. Even standard browser video recorders fail AI agents because multimodal models typically sample normal-speed video at **~1 FPS**, allowing 100ms–500ms flickers, jank, or layout jumps to fall completely between sampled frames.
+
+| Capability | Low-Freq Screenshots | `@playwright/mcp` Video | Desktop Recorder MCPs | **Watch Video QA (`v0.2.0`)** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Web Headless Recording (No Occlusion)** | ❌ | ✅ | ❌ | ✅ (CDP `Page.startScreencast`, up to 60fps) |
+| **Desktop / Electron / Game / Built-in Browser** | ❌ | ❌ | ✅ | ✅ (FFmpeg `gdigrab` / `avfoundation` / `x11grab` + DPI-aware bounds) |
+| **Defeat ~1 FPS Sampling Blindspot** | ❌ | ❌ | ❌ | ✅ (**4&times;–20&times; Slow-Mo** + Original ms Burn-In + **N&times;M Contact Sheet**) |
+| **In-Page Telemetry HUD (Cursor / Click Ripple / Live rAF FPS)** | ❌ | Partial | ❌ | ✅ (Shadow DOM non-intrusive overlay) |
+| **Headless Web Audio Capture (`AudioContext` + `<video>/<audio>`)** | ❌ | ❌ | ❌ | ✅ (Drift-free in-page Audio Hook, zero system bleed) |
+| **System Speaker Audio (Windows WASAPI Loopback)** | ❌ | ❌ | Rare | ✅ (Zero-dependency C# WASAPI, no Stereo Mix needed) |
+| **Audio Loudness, Clipping & Waveform Diagnostics** | ❌ | ❌ | ❌ | ✅ (`volumedetect` + `silencedetect` + Waveform PNG + `0.5&times;` MP3) |
+| **Model-Selectable Quality Presets & Timed Capture** | ❌ | ❌ | ❌ | ✅ (`draft` / `balanced` / `high` / `ultra` + `record_timed`) |
+| **Zero Extra API Keys (Native Antigravity `read_file`)** | ✅ | ✅ | ✅ | ✅ + Built-in QA `SKILL.md` & `AGENTS.md` Routing Rule |
+
+---
+
+## Visual & Audio Proof
+
+Captured end-to-end against [`test/fixtures/animation-bug-lab.html`](./test/fixtures/animation-bug-lab.html) using `npm test`:
+
+### 1. Catching a 140ms Flash + 120px Jump Bug Missed by 1&times; Video
+At real-time 1&times; playback (1 FPS sampling), frame `00:00` shows the idle dashboard and frame `00:01` shows the settled modal — **the 140ms crimson flash & leftward jump fell completely between frames**. Running `inspect_clip(slowFactor: 6, includeContactSheet: true)` immediately exposed every single glitch frame with original millisecond timestamps (`t=0.955s`–`1.305s`):
+
+![4x4 Contact Sheet catching 140ms crimson flash and horizontal jump](./assets/docs/contact-sheet-bug-demo.png)
+
+### 2. Catching Web Audio Clipping & Verifying Trigger Sync
+With `recordAudio: true` in headless Chrome, all 3 Web Audio SFX events were captured cleanly (`0.783s–1.188s` chime, `2.549s–2.873s` sawtooth buzz, `3.674s–4.105s` arpeggio). FFmpeg `analyze_audio` automatically flagged `maxVolumeDb: 0 dB` / `possibleClipping: true`, visually confirmed by the brick-walled center peak in the generated waveform:
+
+![Audio Waveform exposing 0dB clipping block vs clean chime and arpeggio](./assets/docs/waveform-clipping-demo.png)
+
+---
+
+## Quick Start / 快速安装
+
+### Prerequisites
+- **Node.js &ge; 20**
+- Any Chromium browser already installed (Chrome, Edge, Brave, or Playwright Chromium) — **zero extra browser or Playwright FFmpeg downloads required** (`ffmpeg-static`, `ffprobe-static`, and Windows WASAPI Loopback are all bundled).
+
+### 1. Clone & Install
+
+```bash
+git clone https://github.com/mohanhanmo-hamu/antigravity-watch-video.git watch_video
 cd watch_video
 npm install
-.\scripts\install-global.ps1   # 联接挂载到 ~/.gemini/config/plugins/watch-video（卸载传 -Uninstall）
 ```
 
-> 零额外二进制依赖：自动发现本机 Chrome / Edge / Playwright Chromium，并自带 `ffmpeg-static`、`ffprobe-static` 与原生 Windows WASAPI Loopback 模块。
+### 2. Enable Globally in Antigravity
 
-## MCP 工具清单（14 个）
+- **Windows (PowerShell)**:
+  ```powershell
+  .\scripts\install-global.ps1
+  # Uninstall anytime: .\scripts\install-global.ps1 -Uninstall
+  ```
+- **macOS / Linux**:
+  ```bash
+  ln -s "$(pwd)" ~/.gemini/config/plugins/watch-video
+  ```
 
-| 工具名 | 引擎/用途 | 核心能力 |
-| :--- | :--- | :--- |
-| `check_environment` | 诊断 | 检查浏览器、FFmpeg/FFprobe、系统录音能力、画质预设与活跃会话 |
-| `list_windows` | Desktop | 枚举可见桌面窗口及其 DPI 物理像素坐标 |
-| `list_audio_devices` | Audio | 列出系统回环（WASAPI / Pulse monitor）与麦克风/DirectShow 设备 |
-| `start_web_recording` | Web | 启动 Web 录制会话（可选 `qualityPreset`、`targetFps`、`recordAudio`、HUD 开关） |
-| `run_web_actions` | Web | 批量执行交互步骤（`goto`/`click`/`hover`/`type`/`scroll`/`drag`/`wait`/`marker` 等）并记录精确时间轴 |
-| `start_desktop_recording` | Desktop | 启动桌面/窗口/区域录制（可选 `qualityPreset`、`fps`、`audioMode: "none"\|"system"\|"mic"\|"dshow"`） |
-| `record_timed` | 通用 | 单次定时录制（指定 `engine`、`durationSec`、`qualityPreset` 与音频开关，一步录完导出） |
-| `add_marker` | 通用 | 在录制过程中插入命名时间书签 |
-| `stop_recording` | 通用 | 导出 H.264 MP4（自动混流音轨）、可选导出独立 MP3、自动生成音频诊断与波形图 |
-| `inspect_clip` | 精查 | 输出慢动作 MP4（带原片时间戳）+ N×M Contact Sheet PNG + 切片音频 MP3（支持 `0.5×` 保音调）+ 片段波形图 |
-| `analyze_audio` | 音频分析 | 响度/峰值/削波/静音与活跃发声区间检测 + 波形 PNG + 可选 MP3 导出 |
-| `probe_video` | 诊断 | 查看视频/音频流元数据、编码与 1 FPS 采样建议 |
-| `list_sessions` | 管理 | 查看活跃及近期完成的会话与产物路径 |
-| `cleanup_recordings` | 管理 | 按保留数量清理历史录制目录 |
+Antigravity automatically discovers and loads `watch-video` (its 14 MCP tools, `watch-video` Skill, and `AGENTS.md` routing rule) on the next conversation turn — no restart required.
 
-## 运行端到端测试
+### 3. Run End-to-End Verification
 
-```powershell
+```bash
 npm test
 ```
 
-测试脚本通过真实 MCP Stdio 协议驱动内置动画与音效靶场 `test/fixtures/animation-bug-lab.html`，端到端验证：
-- 14 个 MCP 工具与音频设备枚举；
-- Web 引擎 `recordAudio: true` 捕获 Web Audio 音轨、自动混流 MP4、导出 MP3 与波形图，并自动检出埋藏的削波爆音（`possibleClipping: true`）；
-- `inspect_clip` 生成 6× 慢动作 MP4 + 4×4 关键帧拼图 + 0.5× 保音调慢放音频 + 片段波形图；
-- `record_timed` 在 `draft` 档位导出 854×480 @ 15fps 精简视频；
-- Windows WASAPI Loopback 原生系统录音模块直测验证。
+---
 
-## 版本历史
+## Quality Presets & Audio Modes
 
-遵循 [SemVer](https://semver.org/)，详见 [CHANGELOG.md](./CHANGELOG.md)。
+The AI agent can autonomously choose capture quality, framerate, duration, and audio recording per test:
+
+| Preset (`qualityPreset`) | Resolution | FPS | CRF | Best For |
+| :--- | :--- | :---: | :---: | :--- |
+| `draft` | `854x480` | `15` | `28` | Long multi-step user journeys (minimal tokens, ~0.04MB / 2s) |
+| `balanced` *(default)* | `1280x720` | `30` | `23` | Everyday UI, animation, and audio QA |
+| `high` | `1600x900` | `30` | `19` | Crisp typography, thin borders, subtle visual polish |
+| `ultra` | `1920x1080` | `60` | `16` | 60fps micro-animations, Canvas/WebGL shaders, fast motion |
+
+- **Web Audio**: Pass `recordAudio: true` to `start_web_recording` or `record_timed` to capture `AudioContext` + `<audio>`/`<video>` headlessly without leaking system audio.
+- **Desktop Audio**: Pass `audioMode: "system"` (Windows WASAPI Loopback / Linux PulseAudio `*.monitor`), `"mic"`, or `"dshow"` (with `list_audio_devices`).
+
+---
+
+## MCP Tools (14)
+
+| Tool | Engine / Role | Description |
+| :--- | :--- | :--- |
+| `check_environment` | Diagnostics | Check browser binary, FFmpeg/FFprobe capabilities, audio devices, quality presets, and active sessions |
+| `list_windows` | Desktop | Enumerate visible desktop windows with DPI-accurate physical pixel bounds |
+| `list_audio_devices` | Audio | Enumerate system loopback (WASAPI / Pulse monitor) and microphone/input devices |
+| `start_web_recording` | Web | Start Playwright + CDP recording with `qualityPreset`, `targetFps`, `recordAudio`, and telemetry HUD |
+| `run_web_actions` | Web | Execute batched `goto`, `click`, `hover`, `type`, `press`, `scroll`, `drag`, `wait`, `evaluate`, `marker`, `set_viewport` with exact video timestamps |
+| `start_desktop_recording` | Desktop | Start FFmpeg screen / region / DPI window bounds recording (`window_bounds` avoids black frames on Electron/GPU windows) + optional audio |
+| `record_timed` | Unified | One-shot timed recording (`engine: "web" \| "desktop"`, `durationSec`, `qualityPreset`, audio options) that records, stops, and exports in one call |
+| `add_marker` | Unified | Drop a named timestamp bookmark during an active recording |
+| `stop_recording` | Unified | Export Gemini-ready H.264 MP4 (auto-muxing audio if enabled), optional MP3, auto audio diagnostics & waveform PNG, and `session-report.json` |
+| `inspect_clip` | Deep QA | Slice `[startSec, endSec]` into a **slow-motion MP4 (4&times;–20&times;)** with original timestamp burn-in + **N&times;M Contact Sheet PNG** + isolated clip MP3 (supports `audioTempo: 0.5`) + clip waveform |
+| `analyze_audio` | Audio QA | Run `volumedetect` + `silencedetect`, report active sound intervals & clipping, render waveform PNG, and optionally export MP3 |
+| `probe_video` | Diagnostics | Inspect duration, resolution, FPS, video/audio codecs, and Gemini sampling guidance |
+| `list_sessions` | Management | List active and recent completed sessions |
+| `cleanup_recordings` | Management | Prune old recording directories while keeping the latest N sessions |
+
+---
+
+## 中文说明
+
+### 插件解决了什么痛点？
+1. **静态/低频截图看不见动效过程**：弹窗闪屏、缓动跳变、掉帧卡顿、层叠穿透和布局抖动往往只出现在过渡中的 100ms–500ms，稳态截图完全正常。
+2. **原速录屏仍会被 ~1 FPS 采样漏掉**：把原速视频直接喂给模型，短促闪屏依然会落在两帧采样缝隙里。本插件通过 `inspect_clip` 先烧录原片毫秒时间戳再做 **4×–20× 慢动作拉伸** + **4×4 关键帧拼图**，把瞬态缺陷 100% 暴露出来。
+3. **支持原生“听声音”验收**：Web 引擎可在无头浏览器内干净抓取网页音效与 `<video>/<audio>`；Desktop 引擎在 Windows 下自带零依赖 **WASAPI Loopback** 系统扬声器回环录音（无需开启“立体声混音”），并自动生成响度/削波/静音报告与可视化波形图，直接通过 Antigravity 内置 `read_file` 看视频、听音频、查波形。
+
+### 环境变量（可选）
+- `WATCH_VIDEO_BROWSER_PATH`：自定义 Chrome / Edge / Chromium 可执行文件路径
+- `WATCH_VIDEO_FFMPEG_PATH` / `WATCH_VIDEO_FFPROBE_PATH`：自定义 FFmpeg / FFprobe 路径
+- `WATCH_VIDEO_OUTPUT_DIR`：自定义录制产物默认保存目录
+
+---
+
+## License
+
+MIT &copy; 2026 — See [LICENSE](./LICENSE) and [CHANGELOG.md](./CHANGELOG.md).
