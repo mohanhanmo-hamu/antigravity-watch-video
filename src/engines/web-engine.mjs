@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { buildTelemetryInitScript } from '../overlay/telemetry-script.mjs';
+import { buildAudioCaptureInitScript } from '../overlay/audio-capture-script.mjs';
 import { ensureDir } from '../utils/paths.mjs';
+import { resolveQualityPreset } from '../utils/presets.mjs';
 import { runFfmpeg } from '../media/video-processor.mjs';
 import { requireFfmpeg } from '../media/ffmpeg-resolver.mjs';
 
@@ -77,6 +79,34 @@ async function safeSetBanner(page, text) {
   }
 }
 
+async function flushCurrentAudioSegment(session) {
+  if (!session.recordAudio) return;
+  try {
+    const res = await session.page.evaluate(async () => {
+      if (!window.__watchVideoAudio?.flushAndExport) return null;
+      return await window.__watchVideoAudio.flushAndExport();
+    });
+    if (res?.warnings?.length) {
+      session.audioWarnings.push(...res.warnings);
+    }
+    if (res?.base64) {
+      const idx = session.audioSegments.length + 1;
+      const ext = String(res.mimeType || '').includes('ogg') ? 'ogg' : 'webm';
+      const segPath = path.join(session.rawDir, `web-audio-seg-${idx}.${ext}`);
+      fs.writeFileSync(segPath, Buffer.from(res.base64, 'base64'));
+      session.audioSegments.push({
+        filePath: segPath,
+        mimeType: res.mimeType,
+        startedEpochMs: res.startedEpochMs || session.recordingStartMs,
+        stoppedEpochMs: res.stoppedEpochMs || Date.now(),
+        tapCount: res.tapCount || 0,
+      });
+    }
+  } catch (err) {
+    session.audioWarnings.push(`Audio flush skipped: ${String(err?.message || err)}`);
+  }
+}
+
 async function resolvePoint(page, action) {
   if (typeof action.x === 'number' && typeof action.y === 'number') {
     return { x: action.x, y: action.y };
@@ -108,8 +138,12 @@ export async function startWebSession({
   sessionDir,
   url = null,
   waitUntil = 'load',
-  width = 1280,
-  height = 720,
+  qualityPreset = 'balanced',
+  width = null,
+  height = null,
+  targetFps = null,
+  jpegQuality = null,
+  crf = null,
   headless = true,
   deviceScaleFactor = 1,
   executablePath = null,
@@ -117,8 +151,9 @@ export async function startWebSession({
   showClicks = true,
   showHud = true,
   hudPosition = 'top-right',
-  jpegQuality = 90,
-  maxFrames = 4000,
+  recordAudio = false,
+  maxDurationSec = 180,
+  maxFrames = 6000,
   extraArgs = [],
 }) {
   const resolved = resolveBrowserExecutable(executablePath);
@@ -129,6 +164,15 @@ export async function startWebSession({
   }
   requireFfmpeg();
 
+  const quality = resolveQualityPreset(qualityPreset, {
+    width: width ?? undefined,
+    height: height ?? undefined,
+    maxWidth: width ?? undefined,
+    fps: targetFps ?? undefined,
+    jpegQuality: jpegQuality ?? undefined,
+    crf: crf ?? undefined,
+  });
+
   const rawDir = ensureDir(path.join(sessionDir, 'raw'));
   const framesDir = ensureDir(path.join(rawDir, 'frames'));
 
@@ -136,6 +180,7 @@ export async function startWebSession({
     '--disable-blink-features=AutomationControlled',
     '--no-first-run',
     '--no-default-browser-check',
+    ...(recordAudio ? ['--autoplay-policy=no-user-gesture-required'] : []),
     ...extraArgs,
   ];
 
@@ -147,7 +192,7 @@ export async function startWebSession({
 
   const sessionStartEpochMs = Date.now();
   const context = await browser.newContext({
-    viewport: { width, height },
+    viewport: { width: quality.width, height: quality.height },
     deviceScaleFactor,
   });
 
@@ -162,6 +207,10 @@ export async function startWebSession({
     await context.addInitScript(script);
   }
 
+  if (recordAudio) {
+    await context.addInitScript(buildAudioCaptureInitScript());
+  }
+
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
 
@@ -172,7 +221,6 @@ export async function startWebSession({
   let firstFrameEpochMs = null;
 
   cdp.on('Page.screencastFrame', (event) => {
-    // Always acknowledge immediately so Chrome keeps emitting at full compositor cadence
     cdp
       .send('Page.screencastFrameAck', { sessionId: event.sessionId })
       .catch(() => {});
@@ -180,7 +228,6 @@ export async function startWebSession({
     if (!screencastActive || frameSeq >= maxFrames) return;
 
     const nowMs = Date.now();
-    // Prefer Chrome's monotonic metadata timestamp when available (seconds since epoch)
     const frameEpochMs =
       typeof event.metadata?.timestamp === 'number' && event.metadata.timestamp > 1_000_000_000
         ? Math.round(event.metadata.timestamp * 1000)
@@ -209,9 +256,9 @@ export async function startWebSession({
 
   await cdp.send('Page.startScreencast', {
     format: 'jpeg',
-    quality: Math.max(50, Math.min(100, Number(jpegQuality || 90))),
-    maxWidth: width,
-    maxHeight: height,
+    quality: Math.max(50, Math.min(100, Number(quality.jpegQuality || 90))),
+    maxWidth: quality.width,
+    maxHeight: quality.height,
     everyNthFrame: 1,
   });
 
@@ -267,6 +314,13 @@ export async function startWebSession({
     }
   });
 
+  // Safety guard timer to prevent forgotten browsers from accumulating frames forever
+  const safeMaxMs = Math.max(5000, Math.min(600000, Number(maxDurationSec || 180) * 1000));
+  const maxTimer = setTimeout(() => {
+    screencastActive = false;
+  }, safeMaxMs);
+  maxTimer.unref?.();
+
   const session = {
     id: sessionId,
     engine: 'web',
@@ -279,15 +333,25 @@ export async function startWebSession({
     page,
     cdp,
     frames,
+    quality,
+    recordAudio: Boolean(recordAudio),
+    audioSegments: [],
+    audioWarnings: [],
     stopScreencastFlag: () => {
+      clearTimeout(maxTimer);
       screencastActive = false;
     },
     getFirstFrameEpochMs: () => firstFrameEpochMs,
     browserInfo: resolved,
-    viewport: { width, height, deviceScaleFactor, headless },
+    viewport: {
+      width: quality.width,
+      height: quality.height,
+      deviceScaleFactor,
+      headless,
+    },
     telemetry: { showCursor, showClicks, showHud, hudPosition },
     recordingStartMs,
-    lastPointer: { x: Math.round(width / 2), y: Math.round(height / 2) },
+    lastPointer: { x: Math.round(quality.width / 2), y: Math.round(quality.height / 2) },
     timeline,
     markers,
     consoleLogs,
@@ -300,7 +364,6 @@ export async function startWebSession({
     const tStartSec = relSec(recordingStartMs);
     await page.goto(url, { waitUntil, timeout: 30000 });
     await safeSetBanner(page, `GOTO ${url}`);
-    // Give initial entrance animations / first frames a clean beat to render
     await page.waitForTimeout(300);
     const endEpochMs = Date.now();
     timeline.push({
@@ -335,6 +398,10 @@ export async function runWebActions(session, actions = []) {
     try {
       switch (action.type) {
         case 'goto': {
+          // Preserve any recorded audio from the previous page before navigating away
+          if (session.recordAudio && page.url() && page.url() !== 'about:blank') {
+            await flushCurrentAudioSegment(session);
+          }
           await page.goto(action.url, {
             waitUntil: action.waitUntil || 'load',
             timeout: action.timeoutMs || 30000,
@@ -529,18 +596,54 @@ function normalizeEpochTimeline(items, anchorMs) {
   });
 }
 
+async function mixAudioSegments(segments, anchorMs, outputWavPath) {
+  if (!segments || segments.length === 0) return null;
+
+  const args = ['-y', '-hide_banner'];
+  const filterParts = [];
+  const labels = [];
+
+  segments.forEach((seg, idx) => {
+    args.push('-i', seg.filePath);
+    const offsetSec = (seg.startedEpochMs - anchorMs) / 1000;
+    const chain = [];
+    if (offsetSec > 0.015) {
+      const delayMs = Math.round(offsetSec * 1000);
+      chain.push(`adelay=${delayMs}|${delayMs}`);
+    } else if (offsetSec < -0.015) {
+      chain.push(`atrim=start=${Math.abs(offsetSec).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+    }
+    chain.push('aresample=48000', 'aformat=channel_layouts=stereo');
+    const lbl = `[a${idx}]`;
+    filterParts.push(`[${idx}:a]${chain.join(',')}${lbl}`);
+    labels.push(lbl);
+  });
+
+  if (labels.length === 1) {
+    args.push('-filter_complex', filterParts[0], '-map', labels[0]);
+  } else {
+    filterParts.push(`${labels.join('')}amix=inputs=${labels.length}:duration=longest:normalize=0[amixed]`);
+    args.push('-filter_complex', filterParts.join(';'), '-map', '[amixed]');
+  }
+
+  args.push('-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', outputWavPath);
+  await runFfmpeg(args);
+  return fs.existsSync(outputWavPath) ? outputWavPath : null;
+}
+
 export async function stopWebSession(session) {
   const { page, context, browser, cdp, frames, framesDir, rawDir, recordingStartMs } = session;
   let stopEpochMs = Date.now();
 
   try {
-    // Allow trailing animation frames to flush
     await page.waitForTimeout(220).catch(() => {});
     stopEpochMs = Date.now();
+    if (session.recordAudio) {
+      await flushCurrentAudioSegment(session);
+    }
     session.stopScreencastFlag();
     await cdp.send('Page.stopScreencast').catch(() => {});
 
-    // Fallback: if page stayed completely static and produced 0 frames, capture a single frame
     if (frames.length === 0) {
       const fallbackFile = path.join(framesDir, 'f_000001.jpg');
       await page.screenshot({ path: fallbackFile, type: 'jpeg', quality: 90 }).catch(() => {});
@@ -565,28 +668,26 @@ export async function stopWebSession(session) {
     throw new Error('Web recording captured zero frames.');
   }
 
-  // Sort strictly by epochMs and anchor video PTS=0 to the exact first captured frame
   frames.sort((a, b) => a.epochMs - b.epochMs || a.index - b.index);
   const anchorMs = frames[0].epochMs;
 
-  // Build FFmpeg concat manifest with exact real-world per-frame durations
   const lines = [];
   for (let i = 0; i < frames.length; i++) {
     const cur = frames[i];
-    const nextMs = i + 1 < frames.length ? frames[i + 1].epochMs : Math.max(cur.epochMs + 80, stopEpochMs);
+    const nextMs =
+      i + 1 < frames.length ? frames[i + 1].epochMs : Math.max(cur.epochMs + 80, stopEpochMs);
     const durSec = Math.max(0.016, Math.min(10, (nextMs - cur.epochMs) / 1000));
     lines.push(`file '${cur.filename}'`);
     lines.push(`duration ${durSec.toFixed(4)}`);
   }
-  // FFmpeg concat demuxer requires repeating the final file entry so its duration is honored
   lines.push(`file '${frames[frames.length - 1].filename}'`);
 
   const manifestPath = path.join(framesDir, 'frames.txt');
   fs.writeFileSync(manifestPath, `${lines.join('\n')}\n`, 'utf8');
 
-  // Assemble into a lossless/high-quality 30fps CFR intermediate MKV for downstream export & slow-mo slicing
   const rawVideoPath = path.join(rawDir, 'web-raw.mkv');
   const caps = requireFfmpeg();
+  const assembleFps = Math.max(10, Math.min(60, Number(session.quality?.fps || 30)));
   await runFfmpeg([
     '-y',
     '-hide_banner',
@@ -601,7 +702,7 @@ export async function stopWebSession(session) {
     '-fps_mode',
     'cfr',
     '-r',
-    '30',
+    String(assembleFps),
     '-c:v',
     caps.hasLibx264 ? 'libx264' : 'mpeg4',
     '-preset',
@@ -613,14 +714,34 @@ export async function stopWebSession(session) {
     rawVideoPath,
   ]);
 
-  // Clean up individual raw JPEG frames to keep disk usage lean once raw MKV is sealed
   fs.rmSync(framesDir, { recursive: true, force: true });
+
+  let rawAudioPath = null;
+  if (session.recordAudio && session.audioSegments.length > 0) {
+    const mixedWavPath = path.join(rawDir, 'web-audio-mixed.wav');
+    try {
+      rawAudioPath = await mixAudioSegments(session.audioSegments, anchorMs, mixedWavPath);
+    } catch (err) {
+      session.audioWarnings.push(`Audio mix failed: ${String(err?.message || err)}`);
+    }
+  }
 
   const durationApproxSec = Number((Math.max(0, stopEpochMs - anchorMs) / 1000).toFixed(3));
 
   return {
     rawVideoPath,
+    rawAudioPath,
+    audioOffsetSec: 0,
+    audioCaptureSummary: session.recordAudio
+      ? {
+          enabled: true,
+          segmentsCaptured: session.audioSegments.length,
+          totalTaps: session.audioSegments.reduce((sum, s) => sum + (s.tapCount || 0), 0),
+          warnings: session.audioWarnings,
+        }
+      : { enabled: false },
     capturedFrameCount: frames.length,
+    assembleFps,
     durationApproxSec,
     timeline: normalizeEpochTimeline(session.timeline, anchorMs),
     markers: normalizeEpochTimeline(session.markers, anchorMs),

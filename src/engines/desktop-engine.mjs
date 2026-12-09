@@ -4,6 +4,8 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { requireFfmpeg } from '../media/ffmpeg-resolver.mjs';
 import { ensureDir } from '../utils/paths.mjs';
+import { resolveQualityPreset } from '../utils/presets.mjs';
+import { listAudioDevices, startWindowsWasapiLoopback } from './wasapi-loopback.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -191,7 +193,6 @@ export async function listDesktopWindows(filterText = '') {
     );
   }
 
-  // Linux X11 via wmctrl
   try {
     const { stdout } = await execFileAsync('wmctrl', ['-lGp'], { timeout: 6000 });
     const rows = stdout
@@ -251,18 +252,24 @@ function makeEven(n) {
 export async function startDesktopSession({
   sessionId,
   sessionDir,
+  qualityPreset = 'balanced',
   captureMode = 'auto',
   windowTitle = null,
   region = null,
-  fps = 30,
+  fps = null,
   drawMouse = true,
   focusWindow = false,
   maxDurationSec = 120,
   displayIndex = 0,
+  audioMode = 'none',
+  audioDevice = null,
 }) {
   const caps = requireFfmpeg();
+  const quality = resolveQualityPreset(qualityPreset, {
+    fps: fps ?? undefined,
+  });
+
   const rawDir = ensureDir(path.join(sessionDir, 'raw'));
-  // Record into Matroska (.mkv) so even an unexpected termination remains fully playable!
   const rawVideoPath = path.join(rawDir, 'desktop.mkv');
 
   let effectiveMode = captureMode;
@@ -290,7 +297,6 @@ export async function startDesktopSession({
     if (focusWindow && process.platform === 'win32' && matchedWindow.hwnd) {
       await focusWin32Window(matchedWindow.hwnd);
       await new Promise((r) => setTimeout(r, 250));
-      // Re-read bounds after restore/focus
       const refreshed = await listDesktopWindows(matchedWindow.title);
       const exact = refreshed.find((w) => w.hwnd === matchedWindow.hwnd);
       if (exact) matchedWindow = exact;
@@ -305,9 +311,12 @@ export async function startDesktopSession({
     }
   }
 
-  const safeFps = Math.max(5, Math.min(60, Number(fps || 30)));
-  const safeMaxDur = Math.max(3, Math.min(600, Number(maxDurationSec || 120)));
+  const safeFps = Math.max(5, Math.min(60, Number(quality.fps || 30)));
+  const safeMaxDur = Math.max(2, Math.min(600, Number(maxDurationSec || 120)));
   const args = ['-y', '-hide_banner'];
+  let wasapiHandle = null;
+  let embeddedAudio = false;
+  let resolvedAudioSource = null;
 
   if (process.platform === 'win32') {
     if (!caps.devices.gdigrab) {
@@ -331,10 +340,33 @@ export async function startDesktopSession({
     } else {
       args.push('-i', 'desktop');
     }
+
+    if (audioMode === 'mic' || audioMode === 'dshow') {
+      let dshowName = audioDevice;
+      if (!dshowName) {
+        const listed = await listAudioDevices();
+        const firstInput = listed.devices.find((d) => d.backend === 'dshow');
+        if (!firstInput) {
+          throw new Error('No Windows DirectShow audio input device found. Call list_audio_devices to inspect.');
+        }
+        dshowName = firstInput.name;
+      }
+      args.push('-f', 'dshow', '-i', `audio=${dshowName}`);
+      embeddedAudio = true;
+      resolvedAudioSource = `dshow:${dshowName}`;
+    } else if (audioMode === 'system') {
+      const wavPath = path.join(rawDir, 'desktop-wasapi.wav');
+      wasapiHandle = await startWindowsWasapiLoopback({
+        outputWavPath: wavPath,
+        maxDurationSec: safeMaxDur + 5,
+      });
+      resolvedAudioSource = `wasapi:default-loopback (${wasapiHandle.sampleRate}Hz ${wasapiHandle.channels}ch)`;
+    }
   } else if (process.platform === 'darwin') {
     if (!caps.devices.avfoundation) {
       throw new Error('FFmpeg build does not support macOS avfoundation input device.');
     }
+    const audioIdx = audioMode !== 'none' ? String(audioDevice ?? '0') : 'none';
     args.push(
       '-f',
       'avfoundation',
@@ -345,8 +377,12 @@ export async function startDesktopSession({
       '-capture_mouse_clicks',
       drawMouse ? '1' : '0',
       '-i',
-      `${displayIndex}:none`
+      `${displayIndex}:${audioIdx}`
     );
+    if (audioIdx !== 'none') {
+      embeddedAudio = true;
+      resolvedAudioSource = `avfoundation:${audioIdx}`;
+    }
     if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
       args.push(
         '-vf',
@@ -369,6 +405,12 @@ export async function startDesktopSession({
     } else {
       args.push('-i', display);
     }
+    if (audioMode !== 'none') {
+      const pulseSrc = audioDevice || (audioMode === 'system' ? 'default.monitor' : 'default');
+      args.push('-f', 'pulse', '-i', pulseSrc);
+      embeddedAudio = true;
+      resolvedAudioSource = `pulse:${pulseSrc}`;
+    }
   }
 
   args.push(
@@ -381,9 +423,12 @@ export async function startDesktopSession({
     '-crf',
     '18',
     '-pix_fmt',
-    'yuv420p',
-    rawVideoPath
+    'yuv420p'
   );
+  if (embeddedAudio) {
+    args.push('-c:a', 'pcm_s16le', '-ar', '48000');
+  }
+  args.push(rawVideoPath);
 
   const stderrChunks = [];
   const child = spawn(caps.ffmpegPath, args, {
@@ -398,36 +443,42 @@ export async function startDesktopSession({
 
   const recordingStartMs = Date.now();
 
-  // Wait briefly to detect immediate startup failure (e.g. bad region/window title/permission)
-  await new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve();
-      }
-    }, 650);
+  try {
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      }, 650);
 
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      if (!settled) {
-        settled = true;
-        const tail = stderrChunks.join('').slice(-900);
-        const hint = /error 5/i.test(tail)
-          ? ' [Windows ERROR_ACCESS_DENIED: the current process lacks interactive desktop capture access — e.g. running inside a UI-isolated terminal sandbox, locked screen, or Session 0. When launched via Antigravity plugin mcp_config.json on an unlocked desktop, gdigrab captures normally.]'
-          : '';
-        reject(new Error(`FFmpeg desktop capture exited immediately (code ${code}): ${tail}${hint}`));
-      }
-    });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          const tail = stderrChunks.join('').slice(-900);
+          const hint = /error 5/i.test(tail)
+            ? ' [Windows ERROR_ACCESS_DENIED: the current process lacks interactive desktop capture access — e.g. running inside a UI-isolated terminal sandbox, locked screen, or Session 0. When launched via Antigravity plugin mcp_config.json on an unlocked desktop, gdigrab captures normally.]'
+            : '';
+          reject(new Error(`FFmpeg desktop capture exited immediately (code ${code}): ${tail}${hint}`));
+        }
+      });
 
-    child.once('error', (err) => {
-      clearTimeout(timer);
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
+      child.once('error', (err) => {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
     });
-  });
+  } catch (err) {
+    if (wasapiHandle) {
+      await wasapiHandle.stop().catch(() => {});
+    }
+    throw err;
+  }
 
   const session = {
     id: sessionId,
@@ -437,15 +488,22 @@ export async function startDesktopSession({
     rawDir,
     rawVideoPath,
     child,
+    wasapiHandle,
+    recordAudio: audioMode !== 'none',
+    embeddedAudio,
+    quality,
     stderrChunks,
     recordingStartMs,
     captureInfo: {
       captureMode: effectiveMode,
+      qualityPreset: quality.preset,
       fps: safeFps,
       maxDurationSec: safeMaxDur,
       matchedWindow,
       captureBounds,
       drawMouse,
+      audioMode,
+      audioSource: resolvedAudioSource,
     },
     markers: [],
     timeline: [
@@ -481,55 +539,57 @@ export function addDesktopMarker(session, label) {
 }
 
 export async function stopDesktopSession(session) {
-  const { child, rawVideoPath, recordingStartMs, stderrChunks } = session;
+  const { child, wasapiHandle, rawVideoPath, recordingStartMs, stderrChunks } = session;
 
-  if (child && child.exitCode === null && !child.killed) {
-    await new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (!done) {
-          done = true;
-          resolve();
-        }
-      };
-
-      child.once('exit', finish);
-
-      // Graceful stop: write 'q' to FFmpeg stdin so frames flush cleanly
-      try {
-        child.stdin.write('q\n');
-        child.stdin.end();
-      } catch {
-        // ignore
-      }
-
-      const softTimer = setTimeout(() => {
-        if (!done && child.exitCode === null) {
-          try {
-            child.kill('SIGINT');
-          } catch {
-            // ignore
+  const stopFfmpeg = async () => {
+    if (child && child.exitCode === null && !child.killed) {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (!done) {
+            done = true;
+            resolve();
           }
-        }
-      }, 3500);
+        };
 
-      const hardTimer = setTimeout(() => {
-        if (!done && child.exitCode === null) {
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // ignore
+        child.once('exit', finish);
+
+        try {
+          child.stdin.write('q\n');
+          child.stdin.end();
+        } catch {
+          // ignore
+        }
+
+        const softTimer = setTimeout(() => {
+          if (!done && child.exitCode === null) {
+            try {
+              child.kill('SIGINT');
+            } catch {}
           }
-          finish();
-        }
-      }, 6500);
+        }, 3500);
 
-      child.once('exit', () => {
-        clearTimeout(softTimer);
-        clearTimeout(hardTimer);
+        const hardTimer = setTimeout(() => {
+          if (!done && child.exitCode === null) {
+            try {
+              child.kill('SIGKILL');
+            } catch {}
+            finish();
+          }
+        }, 6500);
+
+        child.once('exit', () => {
+          clearTimeout(softTimer);
+          clearTimeout(hardTimer);
+        });
       });
-    });
-  }
+    }
+  };
+
+  const [, rawAudioPath] = await Promise.all([
+    stopFfmpeg(),
+    wasapiHandle ? wasapiHandle.stop().catch(() => null) : Promise.resolve(null),
+  ]);
 
   const durationApproxSec = Number(((Date.now() - recordingStartMs) / 1000).toFixed(3));
   session.status = 'stopped';
@@ -539,8 +599,24 @@ export async function stopDesktopSession(session) {
     throw new Error(`Desktop recording produced no video file at ${rawVideoPath}. FFmpeg log: ${tail}`);
   }
 
+  const audioOffsetSec =
+    wasapiHandle && rawAudioPath
+      ? Number(((wasapiHandle.startedEpochMs - recordingStartMs) / 1000).toFixed(3))
+      : 0;
+
   return {
     rawVideoPath,
+    rawAudioPath,
+    audioOffsetSec,
+    audioCaptureSummary: session.recordAudio
+      ? {
+          enabled: true,
+          source: session.captureInfo.audioSource,
+          embeddedInRawVideo: session.embeddedAudio,
+          separateAudioWav: rawAudioPath,
+          audioOffsetSec,
+        }
+      : { enabled: false },
     durationApproxSec,
     markers: session.markers,
     timeline: session.timeline,
