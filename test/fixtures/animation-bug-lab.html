@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Watch Video QA — Animation Bug Lab</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: Inter, Segoe UI, system-ui, sans-serif;
+        background: radial-gradient(circle at 20% 20%, #1e1b4b, #0f172a 65%);
+        color: #f8fafc;
+        padding: 36px 48px;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 28px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        letter-spacing: -0.02em;
+      }
+      .subtitle {
+        color: #94a3b8;
+        font-size: 13px;
+        margin-top: 4px;
+      }
+      .controls {
+        display: flex;
+        gap: 14px;
+        margin-bottom: 28px;
+      }
+      button {
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background: rgba(30, 41, 59, 0.9);
+        color: #f8fafc;
+        padding: 12px 20px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 150ms ease, border-color 150ms ease, background 150ms ease;
+      }
+      button:hover {
+        border-color: #38bdf8;
+        background: rgba(51, 65, 85, 0.95);
+        transform: translateY(-1px);
+      }
+      .stage {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        gap: 24px;
+      }
+      .panel {
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 16px;
+        padding: 22px;
+        position: relative;
+        overflow: hidden;
+      }
+      .panel h2 {
+        margin: 0 0 14px 0;
+        font-size: 16px;
+        color: #e2e8f0;
+      }
+      /* Continuous smooth orbital track for visible FPS / jank verification */
+      .track {
+        position: relative;
+        height: 64px;
+        border-radius: 12px;
+        background: rgba(30, 41, 59, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        margin-bottom: 18px;
+        overflow: hidden;
+      }
+      .orb {
+        position: absolute;
+        top: 14px;
+        left: 16px;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #38bdf8, #818cf8);
+        box-shadow: 0 0 20px rgba(56, 189, 248, 0.65);
+      }
+      .tab-bar {
+        display: flex;
+        position: relative;
+        background: rgba(30, 41, 59, 0.9);
+        border-radius: 10px;
+        padding: 4px;
+        gap: 4px;
+      }
+      .tab-indicator {
+        position: absolute;
+        top: 4px;
+        left: 4px;
+        width: calc(50% - 4px);
+        height: calc(100% - 8px);
+        border-radius: 8px;
+        background: linear-gradient(135deg, #0ea5e9, #6366f1);
+        transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .tab-bar.active-b .tab-indicator {
+        transform: translateX(100%);
+      }
+      .tab-label {
+        position: relative;
+        z-index: 1;
+        flex: 1;
+        text-align: center;
+        padding: 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      /* Hover card with subtle layout-shift bug */
+      .card-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .card {
+        background: rgba(30, 41, 59, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 12px;
+        padding: 16px;
+        transition: border-color 180ms ease;
+      }
+      .card:hover {
+        border-color: #f472b6;
+      }
+      .bug-drawer {
+        height: 0;
+        opacity: 0;
+        overflow: hidden;
+        color: #fda4af;
+        font-size: 12px;
+      }
+      .card.hover-shift .bug-drawer {
+        animation: shiftGlitch 500ms ease forwards;
+      }
+      @keyframes shiftGlitch {
+        0% { height: 0; opacity: 0; }
+        35% { height: 28px; opacity: 1; }
+        100% { height: 0; opacity: 0; }
+      }
+      /* Modal with planted 140ms crimson flash & horizontal jump glitch */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(2, 6, 23, 0.68);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 260ms ease;
+      }
+      .modal-backdrop.open {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .modal-card {
+        width: 460px;
+        border-radius: 18px;
+        padding: 26px;
+        background: #1e293b;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      .modal-backdrop.open .modal-card {
+        animation: modalEnterBuggy 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      }
+      @keyframes modalEnterBuggy {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 32px, 0) scale(0.92);
+          background: #1e293b;
+        }
+        /* Planted 140ms bug: sudden crimson flash + 120px leftward jump mid-transition! */
+        22% {
+          opacity: 1;
+          transform: translate3d(-120px, 6px, 0) scale(1.03);
+          background: #dc2626;
+        }
+        42% {
+          opacity: 1;
+          transform: translate3d(-120px, 2px, 0) scale(1.03);
+          background: #dc2626;
+        }
+        48% {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale(1);
+          background: #1e293b;
+        }
+        100% {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale(1);
+          background: #1e293b;
+        }
+      }
+      .modal-title {
+        margin: 0 0 8px 0;
+        font-size: 19px;
+      }
+      .modal-desc {
+        margin: 0 0 18px 0;
+        color: #cbd5e1;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Watch Video QA — Animation Bug Lab</h1>
+        <div class="subtitle">Planted transient glitches designed to be invisible to static screenshots</div>
+      </div>
+    </header>
+
+    <div class="controls">
+      <button id="btn-open-modal">1. Open Modal (140ms Flash + Jump Bug)</button>
+      <button id="btn-tab-jank">2. Switch Tab (350ms Main-Thread Freeze)</button>
+      <button id="btn-trigger-shift">3. Trigger Hover Layout Shift</button>
+    </div>
+
+    <div class="stage">
+      <div class="panel">
+        <h2>Continuous Motion Track & Tab Transition</h2>
+        <div class="track" id="motion-track">
+          <div class="orb" id="orb"></div>
+        </div>
+        <div class="tab-bar" id="tab-bar">
+          <div class="tab-indicator"></div>
+          <div class="tab-label">Overview Tab</div>
+          <div class="tab-label">Analytics Tab</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Card Stack (Sibling Layout Stability)</h2>
+        <div class="card-stack">
+          <div class="card" id="card-primary">
+            <strong>Primary Metric Card</strong>
+            <div class="bug-drawer">Transient 28px expansion causing layout jump!</div>
+          </div>
+          <div class="card" id="card-sibling">
+            <strong>Sibling Card Below</strong>
+            <div style="color:#94a3b8;font-size:12px;margin-top:4px;">Should never jump vertically during interaction.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="modal-backdrop">
+      <div class="modal-card" id="modal-card">
+        <h3 class="modal-title">Checkout Confirmation</h3>
+        <p class="modal-desc">
+          When settled, this modal looks completely normal. Only frame-by-frame / slow-motion video reveals the transient crimson flash and horizontal jump mid-entrance.
+        </p>
+        <button id="btn-close-modal">Close Modal</button>
+      </div>
+    </div>
+
+    <script>
+      // Smooth continuous orb oscillation at 60fps
+      const orb = document.getElementById('orb');
+      const track = document.getElementById('motion-track');
+      let start = performance.now();
+      function animateOrb(now) {
+        const elapsed = (now - start) / 1000;
+        const maxX = Math.max(200, track.clientWidth - 52);
+        const progress = (Math.sin(elapsed * 2.6) + 1) / 2;
+        orb.style.transform = `translate3d(${(progress * maxX).toFixed(1)}px, 0, 0)`;
+        requestAnimationFrame(animateOrb);
+      }
+      requestAnimationFrame(animateOrb);
+
+      // Bug 1: Modal open with transient 140ms red flash & leftward jump
+      const modal = document.getElementById('modal-backdrop');
+      document.getElementById('btn-open-modal').addEventListener('click', () => {
+        modal.classList.add('open');
+      });
+      document.getElementById('btn-close-modal').addEventListener('click', () => {
+        modal.classList.remove('open');
+      });
+
+      // Bug 2: Tab switch + 350ms synchronous main-thread freeze
+      const tabBar = document.getElementById('tab-bar');
+      document.getElementById('btn-tab-jank').addEventListener('click', () => {
+        tabBar.classList.toggle('active-b');
+        setTimeout(() => {
+          const freezeEnd = performance.now() + 360;
+          while (performance.now() < freezeEnd) {
+            // intentional main-thread jank
+          }
+        }, 120);
+      });
+
+      // Bug 3: Brief layout-shift expansion pushing sibling card
+      const cardPrimary = document.getElementById('card-primary');
+      document.getElementById('btn-trigger-shift').addEventListener('click', () => {
+        cardPrimary.classList.remove('hover-shift');
+        void cardPrimary.offsetWidth;
+        cardPrimary.classList.add('hover-shift');
+      });
+    </script>
+  </body>
+</html>
