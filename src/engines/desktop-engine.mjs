@@ -6,6 +6,7 @@ import { requireFfmpeg } from '../media/ffmpeg-resolver.mjs';
 import { ensureDir } from '../utils/paths.mjs';
 import { resolveQualityPreset } from '../utils/presets.mjs';
 import { listAudioDevices, startWindowsWasapiLoopback } from './wasapi-loopback.mjs';
+import { startWindowsBackgroundWindowCapture } from './window-bg-capture.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -254,14 +255,17 @@ export async function startDesktopSession({
   sessionDir,
   qualityPreset = 'balanced',
   captureMode = 'auto',
+  hwnd = null,
   windowTitle = null,
   region = null,
+  cropRect = null,
   fps = null,
   drawMouse = true,
   focusWindow = false,
   maxDurationSec = 120,
   displayIndex = 0,
   audioMode = 'none',
+  audioPid = null,
   audioDevice = null,
 }) {
   const caps = requireFfmpeg();
@@ -274,34 +278,53 @@ export async function startDesktopSession({
 
   let effectiveMode = captureMode;
   if (effectiveMode === 'auto') {
-    if (region && region.width > 0 && region.height > 0) {
+    if (hwnd || windowTitle) {
+      effectiveMode = process.platform === 'win32' ? 'window_background' : 'window_bounds';
+    } else if (region && region.width > 0 && region.height > 0) {
       effectiveMode = 'region';
-    } else if (windowTitle) {
-      effectiveMode = 'window_bounds';
     } else {
       effectiveMode = 'screen';
     }
   }
 
   let matchedWindow = null;
+  let targetHwnd = hwnd ? Number(hwnd) : null;
   let captureBounds = region ? { ...region } : null;
 
-  if (windowTitle && (effectiveMode === 'window_bounds' || effectiveMode === 'window_gdi')) {
-    const windows = await listDesktopWindows(windowTitle);
-    matchedWindow = windows.find((w) => !w.minimized) || windows[0];
-    if (!matchedWindow) {
-      throw new Error(
-        `No visible desktop window matched "${windowTitle}". Call list_windows to inspect available windows.`
-      );
+  if (
+    (windowTitle || targetHwnd) &&
+    ['window_background', 'window_bounds', 'window_gdi'].includes(effectiveMode)
+  ) {
+    if (!targetHwnd && windowTitle) {
+      const windows = await listDesktopWindows(windowTitle);
+      matchedWindow = windows.find((w) => !w.minimized) || windows[0];
+      if (!matchedWindow) {
+        throw new Error(
+          `No visible desktop window matched "${windowTitle}". Call list_windows (or pass hwnd from cua-driver) to inspect available windows.`
+        );
+      }
+      targetHwnd = Number(matchedWindow.hwnd);
+    } else if (targetHwnd && process.platform === 'win32') {
+      // Best-effort lookup to enrich metadata & PID for process audio isolation
+      const allWins = await listDesktopWindows('').catch(() => []);
+      matchedWindow = allWins.find((w) => Number(w.hwnd) === targetHwnd) || {
+        hwnd: targetHwnd,
+        pid: audioPid ? Number(audioPid) : 0,
+        title: windowTitle || `HWND ${targetHwnd}`,
+      };
     }
-    if (focusWindow && process.platform === 'win32' && matchedWindow.hwnd) {
-      await focusWin32Window(matchedWindow.hwnd);
+
+    if (focusWindow && process.platform === 'win32' && targetHwnd) {
+      await focusWin32Window(targetHwnd);
       await new Promise((r) => setTimeout(r, 250));
-      const refreshed = await listDesktopWindows(matchedWindow.title);
-      const exact = refreshed.find((w) => w.hwnd === matchedWindow.hwnd);
-      if (exact) matchedWindow = exact;
+      if (matchedWindow?.title) {
+        const refreshed = await listDesktopWindows(matchedWindow.title).catch(() => []);
+        const exact = refreshed.find((w) => Number(w.hwnd) === targetHwnd);
+        if (exact) matchedWindow = exact;
+      }
     }
-    if (effectiveMode === 'window_bounds') {
+
+    if (effectiveMode === 'window_bounds' && matchedWindow?.bounds) {
       captureBounds = {
         x: Math.max(0, Math.round(matchedWindow.bounds.x)),
         y: Math.max(0, Math.round(matchedWindow.bounds.y)),
@@ -313,171 +336,220 @@ export async function startDesktopSession({
 
   const safeFps = Math.max(5, Math.min(60, Number(quality.fps || 30)));
   const safeMaxDur = Math.max(2, Math.min(600, Number(maxDurationSec || 120)));
-  const args = ['-y', '-hide_banner'];
+
   let wasapiHandle = null;
+  let bgCaptureHandle = null;
+  let child = null;
   let embeddedAudio = false;
   let resolvedAudioSource = null;
+  const stderrChunks = [];
 
-  if (process.platform === 'win32') {
-    if (!caps.devices.gdigrab) {
-      throw new Error('FFmpeg build does not support Windows gdigrab input device.');
-    }
-    args.push('-f', 'gdigrab', '-framerate', String(safeFps), '-draw_mouse', drawMouse ? '1' : '0');
-
-    if (effectiveMode === 'window_gdi' && matchedWindow) {
-      args.push('-i', `title=${matchedWindow.title}`);
-    } else if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
-      args.push(
-        '-offset_x',
-        String(Math.max(0, Math.round(captureBounds.x || 0))),
-        '-offset_y',
-        String(Math.max(0, Math.round(captureBounds.y || 0))),
-        '-video_size',
-        `${makeEven(captureBounds.width)}x${makeEven(captureBounds.height)}`,
-        '-i',
-        'desktop'
-      );
-    } else {
-      args.push('-i', 'desktop');
-    }
-
-    if (audioMode === 'mic' || audioMode === 'dshow') {
-      let dshowName = audioDevice;
-      if (!dshowName) {
-        const listed = await listAudioDevices();
-        const firstInput = listed.devices.find((d) => d.backend === 'dshow');
-        if (!firstInput) {
-          throw new Error('No Windows DirectShow audio input device found. Call list_audio_devices to inspect.');
-        }
-        dshowName = firstInput.name;
+  // Start Windows WASAPI audio capture (system-wide OR per-PID isolated process tree!)
+  const startWindowsAudioIfNeeded = async () => {
+    if (process.platform !== 'win32') return;
+    if (audioMode === 'system' || audioMode === 'process') {
+      const targetPid =
+        audioMode === 'process'
+          ? Number(audioPid || matchedWindow?.pid || 0)
+          : 0;
+      if (audioMode === 'process' && !targetPid) {
+        throw new Error(
+          'audioMode="process" requires audioPid (or a matched windowTitle/hwnd with a known pid).'
+        );
       }
-      args.push('-f', 'dshow', '-i', `audio=${dshowName}`);
-      embeddedAudio = true;
-      resolvedAudioSource = `dshow:${dshowName}`;
-    } else if (audioMode === 'system') {
       const wavPath = path.join(rawDir, 'desktop-wasapi.wav');
       wasapiHandle = await startWindowsWasapiLoopback({
         outputWavPath: wavPath,
         maxDurationSec: safeMaxDur + 5,
+        targetPid,
       });
-      resolvedAudioSource = `wasapi:default-loopback (${wasapiHandle.sampleRate}Hz ${wasapiHandle.channels}ch)`;
+      resolvedAudioSource =
+        `wasapi:${wasapiHandle.actualMode} (${wasapiHandle.sampleRate}Hz ${wasapiHandle.channels}ch)` +
+        (wasapiHandle.fallbackNote ? ` [${wasapiHandle.fallbackNote}]` : '');
     }
-  } else if (process.platform === 'darwin') {
-    if (!caps.devices.avfoundation) {
-      throw new Error('FFmpeg build does not support macOS avfoundation input device.');
+  };
+
+  let recordingStartMs = Date.now();
+
+  // --- ROUTE 1: Windows Zero-Focus Occlusion-Proof Background HWND Capture ---
+  if (effectiveMode === 'window_background') {
+    if (process.platform !== 'win32') {
+      throw new Error('window_background mode is currently Windows-only; use window_bounds on macOS/Linux.');
     }
-    const audioIdx = audioMode !== 'none' ? String(audioDevice ?? '0') : 'none';
-    args.push(
-      '-f',
-      'avfoundation',
-      '-framerate',
-      String(safeFps),
-      '-capture_cursor',
-      drawMouse ? '1' : '0',
-      '-capture_mouse_clicks',
-      drawMouse ? '1' : '0',
-      '-i',
-      `${displayIndex}:${audioIdx}`
-    );
-    if (audioIdx !== 'none') {
-      embeddedAudio = true;
-      resolvedAudioSource = `avfoundation:${audioIdx}`;
+    if (!targetHwnd) {
+      throw new Error('window_background mode requires either hwnd or windowTitle.');
     }
-    if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
-      args.push(
-        '-vf',
-        `crop=${makeEven(captureBounds.width)}:${makeEven(captureBounds.height)}:${Math.max(0, Math.round(captureBounds.x || 0))}:${Math.max(0, Math.round(captureBounds.y || 0))}`
-      );
+    await startWindowsAudioIfNeeded();
+    try {
+      bgCaptureHandle = await startWindowsBackgroundWindowCapture({
+        hwnd: targetHwnd,
+        outputMkvPath: rawVideoPath,
+        fps: safeFps,
+        maxDurationSec: safeMaxDur,
+        cropRect,
+      });
+      recordingStartMs = bgCaptureHandle.startedEpochMs;
+    } catch (err) {
+      if (wasapiHandle) await wasapiHandle.stop().catch(() => {});
+      throw err;
     }
   } else {
-    if (!caps.devices.x11grab) {
-      throw new Error('FFmpeg build does not support Linux x11grab input device.');
-    }
-    const display = process.env.DISPLAY || ':0.0';
-    args.push('-f', 'x11grab', '-framerate', String(safeFps), '-draw_mouse', drawMouse ? '1' : '0');
-    if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
+    // --- ROUTE 2: Standard FFmpeg Screen / Region / Window Bounds Capture ---
+    const args = ['-y', '-hide_banner'];
+
+    if (process.platform === 'win32') {
+      if (!caps.devices.gdigrab) {
+        throw new Error('FFmpeg build does not support Windows gdigrab input device.');
+      }
+      args.push('-f', 'gdigrab', '-framerate', String(safeFps), '-draw_mouse', drawMouse ? '1' : '0');
+
+      if (effectiveMode === 'window_gdi' && matchedWindow) {
+        args.push('-i', `title=${matchedWindow.title}`);
+      } else if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
+        args.push(
+          '-offset_x',
+          String(Math.max(0, Math.round(captureBounds.x || 0))),
+          '-offset_y',
+          String(Math.max(0, Math.round(captureBounds.y || 0))),
+          '-video_size',
+          `${makeEven(captureBounds.width)}x${makeEven(captureBounds.height)}`,
+          '-i',
+          'desktop'
+        );
+      } else {
+        args.push('-i', 'desktop');
+      }
+
+      if (audioMode === 'mic' || audioMode === 'dshow') {
+        let dshowName = audioDevice;
+        if (!dshowName) {
+          const listed = await listAudioDevices();
+          const firstInput = listed.devices.find((d) => d.backend === 'dshow');
+          if (!firstInput) {
+            throw new Error('No Windows DirectShow audio input device found. Call list_audio_devices to inspect.');
+          }
+          dshowName = firstInput.name;
+        }
+        args.push('-f', 'dshow', '-i', `audio=${dshowName}`);
+        embeddedAudio = true;
+        resolvedAudioSource = `dshow:${dshowName}`;
+      } else {
+        await startWindowsAudioIfNeeded();
+      }
+    } else if (process.platform === 'darwin') {
+      if (!caps.devices.avfoundation) {
+        throw new Error('FFmpeg build does not support macOS avfoundation input device.');
+      }
+      const audioIdx = audioMode !== 'none' ? String(audioDevice ?? '0') : 'none';
       args.push(
-        '-video_size',
-        `${makeEven(captureBounds.width)}x${makeEven(captureBounds.height)}`,
+        '-f',
+        'avfoundation',
+        '-framerate',
+        String(safeFps),
+        '-capture_cursor',
+        drawMouse ? '1' : '0',
+        '-capture_mouse_clicks',
+        drawMouse ? '1' : '0',
         '-i',
-        `${display}+${Math.max(0, Math.round(captureBounds.x || 0))},${Math.max(0, Math.round(captureBounds.y || 0))}`
+        `${displayIndex}:${audioIdx}`
       );
+      if (audioIdx !== 'none') {
+        embeddedAudio = true;
+        resolvedAudioSource = `avfoundation:${audioIdx}`;
+      }
+      if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
+        args.push(
+          '-vf',
+          `crop=${makeEven(captureBounds.width)}:${makeEven(captureBounds.height)}:${Math.max(0, Math.round(captureBounds.x || 0))}:${Math.max(0, Math.round(captureBounds.y || 0))}`
+        );
+      }
     } else {
-      args.push('-i', display);
+      if (!caps.devices.x11grab) {
+        throw new Error('FFmpeg build does not support Linux x11grab input device.');
+      }
+      const display = process.env.DISPLAY || ':0.0';
+      args.push('-f', 'x11grab', '-framerate', String(safeFps), '-draw_mouse', drawMouse ? '1' : '0');
+      if ((effectiveMode === 'region' || effectiveMode === 'window_bounds') && captureBounds) {
+        args.push(
+          '-video_size',
+          `${makeEven(captureBounds.width)}x${makeEven(captureBounds.height)}`,
+          '-i',
+          `${display}+${Math.max(0, Math.round(captureBounds.x || 0))},${Math.max(0, Math.round(captureBounds.y || 0))}`
+        );
+      } else {
+        args.push('-i', display);
+      }
+      if (audioMode !== 'none') {
+        const pulseSrc = audioDevice || (audioMode === 'system' || audioMode === 'process' ? 'default.monitor' : 'default');
+        args.push('-f', 'pulse', '-i', pulseSrc);
+        embeddedAudio = true;
+        resolvedAudioSource = `pulse:${pulseSrc}`;
+      }
     }
-    if (audioMode !== 'none') {
-      const pulseSrc = audioDevice || (audioMode === 'system' ? 'default.monitor' : 'default');
-      args.push('-f', 'pulse', '-i', pulseSrc);
-      embeddedAudio = true;
-      resolvedAudioSource = `pulse:${pulseSrc}`;
+
+    args.push(
+      '-t',
+      String(safeMaxDur),
+      '-c:v',
+      caps.hasLibx264 ? 'libx264' : 'mpeg4',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '18',
+      '-pix_fmt',
+      'yuv420p'
+    );
+    if (embeddedAudio) {
+      args.push('-c:a', 'pcm_s16le', '-ar', '48000');
     }
-  }
+    args.push(rawVideoPath);
 
-  args.push(
-    '-t',
-    String(safeMaxDur),
-    '-c:v',
-    caps.hasLibx264 ? 'libx264' : 'mpeg4',
-    '-preset',
-    'ultrafast',
-    '-crf',
-    '18',
-    '-pix_fmt',
-    'yuv420p'
-  );
-  if (embeddedAudio) {
-    args.push('-c:a', 'pcm_s16le', '-ar', '48000');
-  }
-  args.push(rawVideoPath);
-
-  const stderrChunks = [];
-  const child = spawn(caps.ffmpegPath, args, {
-    stdio: ['pipe', 'ignore', 'pipe'],
-    windowsHide: true,
-  });
-
-  child.stderr.on('data', (buf) => {
-    stderrChunks.push(buf.toString('utf8'));
-    if (stderrChunks.length > 40) stderrChunks.shift();
-  });
-
-  const recordingStartMs = Date.now();
-
-  try {
-    await new Promise((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
-      }, 650);
-
-      child.once('exit', (code) => {
-        clearTimeout(timer);
-        if (!settled) {
-          settled = true;
-          const tail = stderrChunks.join('').slice(-900);
-          const hint = /error 5/i.test(tail)
-            ? ' [Windows ERROR_ACCESS_DENIED: the current process lacks interactive desktop capture access — e.g. running inside a UI-isolated terminal sandbox, locked screen, or Session 0. When launched via Antigravity plugin mcp_config.json on an unlocked desktop, gdigrab captures normally.]'
-            : '';
-          reject(new Error(`FFmpeg desktop capture exited immediately (code ${code}): ${tail}${hint}`));
-        }
-      });
-
-      child.once('error', (err) => {
-        clearTimeout(timer);
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
-      });
+    child = spawn(caps.ffmpegPath, args, {
+      stdio: ['pipe', 'ignore', 'pipe'],
+      windowsHide: true,
     });
-  } catch (err) {
-    if (wasapiHandle) {
-      await wasapiHandle.stop().catch(() => {});
+
+    child.stderr.on('data', (buf) => {
+      stderrChunks.push(buf.toString('utf8'));
+      if (stderrChunks.length > 40) stderrChunks.shift();
+    });
+
+    recordingStartMs = Date.now();
+
+    try {
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        }, 650);
+
+        child.once('exit', (code) => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            const tail = stderrChunks.join('').slice(-900);
+            const hint = /error 5/i.test(tail)
+              ? ' [Windows ERROR_ACCESS_DENIED: the current process lacks interactive desktop capture access — e.g. running inside a UI-isolated terminal sandbox, locked screen, or Session 0. When launched via Antigravity plugin mcp_config.json on an unlocked desktop, desktop capture works normally.]'
+              : '';
+            reject(new Error(`FFmpeg desktop capture exited immediately (code ${code}): ${tail}${hint}`));
+          }
+        });
+
+        child.once('error', (err) => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+      });
+    } catch (err) {
+      if (wasapiHandle) await wasapiHandle.stop().catch(() => {});
+      throw err;
     }
-    throw err;
   }
 
   const session = {
@@ -488,6 +560,7 @@ export async function startDesktopSession({
     rawDir,
     rawVideoPath,
     child,
+    bgCaptureHandle,
     wasapiHandle,
     recordAudio: audioMode !== 'none',
     embeddedAudio,
@@ -496,12 +569,16 @@ export async function startDesktopSession({
     recordingStartMs,
     captureInfo: {
       captureMode: effectiveMode,
+      zeroFocusOcclusionProof: effectiveMode === 'window_background',
       qualityPreset: quality.preset,
       fps: safeFps,
       maxDurationSec: safeMaxDur,
+      hwnd: targetHwnd,
       matchedWindow,
-      captureBounds,
-      drawMouse,
+      captureBounds: bgCaptureHandle
+        ? { width: bgCaptureHandle.width, height: bgCaptureHandle.height, cropRect }
+        : captureBounds,
+      drawMouse: effectiveMode === 'window_background' ? false : drawMouse,
       audioMode,
       audioSource: resolvedAudioSource,
     },
@@ -511,7 +588,7 @@ export async function startDesktopSession({
         step: 1,
         type: 'desktop_capture_start',
         detail: matchedWindow
-          ? `${effectiveMode}: ${matchedWindow.title}`
+          ? `${effectiveMode}: ${matchedWindow.title} (hwnd=${targetHwnd})`
           : captureBounds
             ? `${effectiveMode}: ${captureBounds.width}x${captureBounds.height}@(${captureBounds.x},${captureBounds.y})`
             : effectiveMode,
@@ -522,11 +599,13 @@ export async function startDesktopSession({
     ],
   };
 
-  child.once('exit', () => {
-    if (session.status === 'recording') {
-      session.status = 'exited_early';
-    }
-  });
+  if (child) {
+    child.once('exit', () => {
+      if (session.status === 'recording') {
+        session.status = 'exited_early';
+      }
+    });
+  }
 
   return session;
 }
@@ -539,9 +618,14 @@ export function addDesktopMarker(session, label) {
 }
 
 export async function stopDesktopSession(session) {
-  const { child, wasapiHandle, rawVideoPath, recordingStartMs, stderrChunks } = session;
+  const { child, bgCaptureHandle, wasapiHandle, rawVideoPath, recordingStartMs, stderrChunks } =
+    session;
 
-  const stopFfmpeg = async () => {
+  const stopVideo = async () => {
+    if (bgCaptureHandle) {
+      await bgCaptureHandle.stop();
+      return;
+    }
     if (child && child.exitCode === null && !child.killed) {
       await new Promise((resolve) => {
         let done = false;
@@ -557,9 +641,7 @@ export async function stopDesktopSession(session) {
         try {
           child.stdin.write('q\n');
           child.stdin.end();
-        } catch {
-          // ignore
-        }
+        } catch {}
 
         const softTimer = setTimeout(() => {
           if (!done && child.exitCode === null) {
@@ -587,7 +669,7 @@ export async function stopDesktopSession(session) {
   };
 
   const [, rawAudioPath] = await Promise.all([
-    stopFfmpeg(),
+    stopVideo(),
     wasapiHandle ? wasapiHandle.stop().catch(() => null) : Promise.resolve(null),
   ]);
 
@@ -595,8 +677,10 @@ export async function stopDesktopSession(session) {
   session.status = 'stopped';
 
   if (!fs.existsSync(rawVideoPath) || fs.statSync(rawVideoPath).size === 0) {
-    const tail = stderrChunks.join('').slice(-800);
-    throw new Error(`Desktop recording produced no video file at ${rawVideoPath}. FFmpeg log: ${tail}`);
+    const tail = bgCaptureHandle
+      ? bgCaptureHandle.getStderrTail()
+      : stderrChunks.join('').slice(-800);
+    throw new Error(`Desktop recording produced no video file at ${rawVideoPath}. Log: ${tail}`);
   }
 
   const audioOffsetSec =
@@ -621,6 +705,8 @@ export async function stopDesktopSession(session) {
     markers: session.markers,
     timeline: session.timeline,
     captureInfo: session.captureInfo,
-    ffmpegStderrTail: stderrChunks.join('').slice(-500),
+    ffmpegStderrTail: bgCaptureHandle
+      ? bgCaptureHandle.getStderrTail()
+      : stderrChunks.join('').slice(-500),
   };
 }

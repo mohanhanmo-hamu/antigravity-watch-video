@@ -4,15 +4,22 @@ import { stopWebSession } from './engines/web-engine.mjs';
 import { stopDesktopSession } from './engines/desktop-engine.mjs';
 import { getDefaultRecordingsRoot } from './utils/paths.mjs';
 
+const ALLOWED_MEDIA_EXTS = new Set(['.mp4', '.webm', '.mp3', '.wav', '.png', '.jpg', '.jpeg']);
+
 export class SessionManager {
   constructor() {
     this.active = new Map();
     this.completed = [];
+    this.allowedRoots = new Set([path.resolve(getDefaultRecordingsRoot())]);
     this._installShutdownHooks();
   }
 
   addActive(session) {
     this.active.set(session.id, session);
+    if (session.sessionDir) {
+      this.allowedRoots.add(path.resolve(session.sessionDir));
+      this.allowedRoots.add(path.resolve(path.dirname(session.sessionDir)));
+    }
     return session;
   }
 
@@ -39,21 +46,130 @@ export class SessionManager {
 
   markCompleted(sessionId, report) {
     this.active.delete(sessionId);
+    if (report?.sessionDir) {
+      this.allowedRoots.add(path.resolve(report.sessionDir));
+    }
     this.completed.unshift(report);
     if (this.completed.length > 50) {
       this.completed.pop();
     }
   }
 
+  registerAllowedFile(filePath) {
+    if (!filePath) return;
+    const dir = path.dirname(path.resolve(filePath));
+    this.allowedRoots.add(dir);
+  }
+
+  isAllowedMediaPath(filePath) {
+    if (!filePath) return false;
+    const abs = path.resolve(filePath);
+    const ext = path.extname(abs).toLowerCase();
+    if (!ALLOWED_MEDIA_EXTS.has(ext)) return false;
+    if (!fs.existsSync(abs)) return false;
+
+    const absLower = process.platform === 'win32' ? abs.toLowerCase() : abs;
+    for (const root of this.allowedRoots) {
+      const r = process.platform === 'win32' ? root.toLowerCase() : root;
+      if (absLower === r || absLower.startsWith(`${r}${path.sep}`)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _collectClips(sessionDir) {
+    const clipsDir = path.join(sessionDir, 'clips');
+    if (!fs.existsSync(clipsDir)) return [];
+    try {
+      return fs
+        .readdirSync(clipsDir)
+        .filter((f) => ALLOWED_MEDIA_EXTS.has(path.extname(f).toLowerCase()))
+        .map((f) => path.join(clipsDir, f));
+    } catch {
+      return [];
+    }
+  }
+
+  listCompletedWithDisk(limit = 20) {
+    const byId = new Map();
+    for (const r of this.completed) {
+      if (r?.sessionId) {
+        byId.set(r.sessionId, {
+          ...r,
+          clips: r.sessionDir ? this._collectClips(r.sessionDir) : [],
+        });
+      }
+    }
+
+    // Scan default recordings root on disk so UI player works across server restarts
+    const root = getDefaultRecordingsRoot();
+    if (fs.existsSync(root)) {
+      const dirs = fs
+        .readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => {
+          const full = path.join(root, d.name);
+          return { full, mtimeMs: fs.statSync(full).mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs)
+        .slice(0, limit);
+
+      for (const d of dirs) {
+        const reportPath = path.join(d.full, 'session-report.json');
+        if (!fs.existsSync(reportPath)) continue;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+          if (parsed?.sessionId && !byId.has(parsed.sessionId)) {
+            this.allowedRoots.add(path.resolve(d.full));
+            byId.set(parsed.sessionId, {
+              ...parsed,
+              clips: this._collectClips(d.full),
+            });
+          }
+        } catch {
+          // ignore malformed report
+        }
+      }
+    }
+
+    return [...byId.values()].slice(0, limit);
+  }
+
+  findSessionReport(sessionIdOrPath) {
+    const all = this.listCompletedWithDisk(50);
+    if (!sessionIdOrPath) return all[0] || null;
+    const byId = all.find((s) => s.sessionId === sessionIdOrPath);
+    if (byId) return byId;
+    const abs = path.resolve(sessionIdOrPath);
+    const byVideo = all.find(
+      (s) => s.videoPath && path.resolve(s.videoPath) === abs
+    );
+    if (byVideo) return byVideo;
+    if (fs.existsSync(abs)) {
+      this.registerAllowedFile(abs);
+      return {
+        sessionId: path.basename(path.dirname(abs)) || 'external-file',
+        engine: 'external',
+        sessionDir: path.dirname(abs),
+        videoPath: abs,
+        clips: this._collectClips(path.dirname(abs)),
+        markers: [],
+      };
+    }
+    return null;
+  }
+
   findVideoPath(videoPathOrSessionId) {
     if (videoPathOrSessionId && fs.existsSync(videoPathOrSessionId)) {
-      return path.resolve(videoPathOrSessionId);
+      const abs = path.resolve(videoPathOrSessionId);
+      this.registerAllowedFile(abs);
+      return abs;
     }
     const match = this.completed.find((r) => r.sessionId === videoPathOrSessionId);
     if (match?.videoPath && fs.existsSync(match.videoPath)) {
       return match.videoPath;
     }
-    // Check recordings directory on disk for a session-report.json
     const diskReport = path.join(
       getDefaultRecordingsRoot(),
       String(videoPathOrSessionId || ''),
@@ -63,11 +179,10 @@ export class SessionManager {
       try {
         const parsed = JSON.parse(fs.readFileSync(diskReport, 'utf8'));
         if (parsed.videoPath && fs.existsSync(parsed.videoPath)) {
+          this.allowedRoots.add(path.resolve(path.dirname(diskReport)));
           return parsed.videoPath;
         }
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
     throw new Error(`Could not resolve video file or completed sessionId: ${videoPathOrSessionId}`);
   }
@@ -82,7 +197,7 @@ export class SessionManager {
     }));
     return {
       active: activeList,
-      recentCompleted: this.completed.slice(0, 20),
+      recentCompleted: this.listCompletedWithDisk(20),
     };
   }
 
