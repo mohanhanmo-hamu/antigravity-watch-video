@@ -32,15 +32,18 @@ import {
 } from './utils/paths.mjs';
 import { QUALITY_PRESETS, resolveQualityPreset } from './utils/presets.mjs';
 
+const PLAYER_RESOURCE_URI = 'ui://watch-video/player.html';
+const DEFAULT_PLAYER_HTML_PATH = path.join(PLUGIN_ROOT, 'ui', 'dist', 'player.html');
+
 const sessions = new SessionManager();
 
 const server = new McpServer({
   name: 'watch-video',
-  version: '0.2.0',
+  version: '0.3.0',
 });
 
-function okJson(data) {
-  return {
+function okJson(data, structuredContent = undefined) {
+  const res = {
     content: [
       {
         type: 'text',
@@ -48,6 +51,10 @@ function okJson(data) {
       },
     ],
   };
+  if (structuredContent !== undefined) {
+    res.structuredContent = structuredContent;
+  }
+  return res;
 }
 
 function errJson(err) {
@@ -68,12 +75,39 @@ function errJson(err) {
   };
 }
 
+function mimeTypeForExt(filePath) {
+  switch (path.extname(String(filePath || '')).toLowerCase()) {
+    case '.mp4':
+      return 'video/mp4';
+    case '.webm':
+      return 'video/webm';
+    case '.mp3':
+      return 'audio/mpeg';
+    case '.wav':
+      return 'audio/wav';
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
 const qualityPresetEnum = z
   .enum(['draft', 'balanced', 'high', 'ultra'])
   .optional()
   .describe(
     'Quality preset: draft (480p/15fps/crf28, lowest tokens), balanced (720p/30fps/crf23, default), high (900p/30fps/crf19), ultra (1080p/60fps/crf16).'
   );
+
+const rectSchema = z.object({
+  x: z.number().int().min(0),
+  y: z.number().int().min(0),
+  width: z.number().int().min(32),
+  height: z.number().int().min(32),
+});
 
 const webActionSchema = z.object({
   type: z.enum([
@@ -134,11 +168,14 @@ async function finalizeAndExportSession(session, opts = {}) {
     throw new Error('Recording stopped but no raw video file was produced.');
   }
 
-  const presetBase = resolveQualityPreset(opts.qualityPreset || session.quality?.preset || 'balanced', {
-    maxWidth: opts.maxWidth ?? session.quality?.maxWidth,
-    fps: opts.targetFps ?? session.quality?.fps,
-    crf: opts.crf ?? session.quality?.crf,
-  });
+  const presetBase = resolveQualityPreset(
+    opts.qualityPreset || session.quality?.preset || 'balanced',
+    {
+      maxWidth: opts.maxWidth ?? session.quality?.maxWidth,
+      fps: opts.targetFps ?? session.quality?.fps,
+      crf: opts.crf ?? session.quality?.crf,
+    }
+  );
 
   const wantAudio =
     opts.includeAudio !== undefined ? Boolean(opts.includeAudio) : Boolean(session.recordAudio);
@@ -221,23 +258,61 @@ async function finalizeAndExportSession(session, opts = {}) {
     ...report,
     reportPath,
     nextStep: exported.audioMuxed
-      ? 'Call read_file on videoPath to natively watch AND listen to the full test, and inspect waveformPath for exact audio timing/clipping/dropouts. Then use inspect_clip for slow-motion video + contact sheet + audio clip checks.'
+      ? 'Call read_file on videoPath to natively watch AND listen to the full test, and inspect waveformPath for exact audio timing/clipping/dropouts. Then use inspect_clip for slow-motion video + contact sheet + audio clip checks. (Interactive playback UI is OFF by default — only call open_video_player if the user explicitly asks to preview in the side pane.)'
       : 'Call read_file on videoPath to watch the full test natively. Then call inspect_clip on key animation/marker time ranges (slowFactor 5-8x + contact sheet) to catch sub-second glitches missed by 1 FPS sampling.',
   };
 }
 
+// --- MCP APP UI RESOURCE (Opt-In Playback Panel, OFF by default) ---
+server.registerResource(
+  'watch-video-player-ui',
+  PLAYER_RESOURCE_URI,
+  {
+    title: 'Watch Video QA Player UI',
+    description:
+      'Self-contained interactive video, slow-motion frame scrubber, contact sheet, and audio waveform QA inspector (opt-in only; OFF by default).',
+    mimeType: 'text/html;profile=mcp-app',
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
+  },
+  async () => {
+    const htmlPath = process.env.WATCH_VIDEO_PLAYER_HTML
+      ? path.resolve(process.env.WATCH_VIDEO_PLAYER_HTML)
+      : DEFAULT_PLAYER_HTML_PATH;
+    if (!fs.existsSync(htmlPath)) {
+      throw new Error(`Player UI bundle not found at ${htmlPath}. Run \`npm run build:ui\`.`);
+    }
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    return {
+      contents: [
+        {
+          uri: PLAYER_RESOURCE_URI,
+          mimeType: 'text/html;profile=mcp-app',
+          text: html,
+        },
+      ],
+    };
+  }
+);
+
 // 1. check_environment
-server.tool(
+server.registerTool(
   'check_environment',
-  'Inspect available recording backends (Web Chromium/Chrome/Edge, Desktop FFmpeg/FFprobe, audio loopback/input capabilities, quality presets) and active sessions.',
-  {},
+  {
+    description:
+      'Inspect available recording backends (Web Chromium/Chrome/Edge, Desktop FFmpeg/FFprobe, zero-focus Windows PrintWindow background capture, per-PID WASAPI Process Loopback audio, quality presets, opt-in UI player status) and active sessions.',
+    inputSchema: {},
+  },
   async () => {
     try {
       const ffmpeg = getFfmpegCapabilities(true);
       const browser = resolveBrowserExecutable();
       const audio = await listAudioDevices();
       return okJson({
-        version: '0.2.0',
+        version: '0.3.0',
         platform: process.platform,
         arch: process.arch,
         nodeVersion: process.version,
@@ -257,6 +332,8 @@ server.tool(
                 (process.platform === 'darwin' && ffmpeg.devices.avfoundation) ||
                 (process.platform === 'linux' && ffmpeg.devices.x11grab))
           ),
+          zeroFocusWindowBackgroundSupported: process.platform === 'win32',
+          perProcessAudioIsolationSupported: process.platform === 'win32',
           ffmpegPath: ffmpeg.ffmpegPath,
           ffmpegSource: ffmpeg.ffmpegSource,
           ffprobePath: ffmpeg.ffprobePath,
@@ -268,6 +345,10 @@ server.tool(
           devices: ffmpeg.devices,
         },
         audioCapabilities: audio,
+        playerUi: {
+          available: fs.existsSync(DEFAULT_PLAYER_HTML_PATH),
+          defaultBehavior: 'OFF by default (never auto-opens on stop_recording; explicit opt-in via open_video_player or side-pane "+" menu)',
+        },
         sessions: sessions.listAll(),
       });
     } catch (err) {
@@ -277,14 +358,17 @@ server.tool(
 );
 
 // 2. list_windows
-server.tool(
+server.registerTool(
   'list_windows',
-  'Enumerate visible desktop windows with DPI-accurate physical bounding rectangles so you can target an exact app window (Electron, Antigravity, IDE, game, simulator) for desktop recording.',
   {
-    filter: z
-      .string()
-      .optional()
-      .describe('Optional case-insensitive substring filter matching window title or process name.'),
+    description:
+      'Enumerate visible desktop windows with HWND, PID, process name, and DPI-accurate physical bounding rectangles so you can target an exact app window (Electron, Antigravity, IDE, game, simulator) for zero-focus background recording.',
+    inputSchema: {
+      filter: z
+        .string()
+        .optional()
+        .describe('Optional case-insensitive substring filter matching window title or process name.'),
+    },
   },
   async ({ filter }) => {
     try {
@@ -301,10 +385,13 @@ server.tool(
 );
 
 // 3. list_audio_devices
-server.tool(
+server.registerTool(
   'list_audio_devices',
-  'List available system loopback and microphone/input audio capture devices for Desktop audio recording.',
-  {},
+  {
+    description:
+      'List available system loopback, per-process WASAPI loopback, and microphone/input audio capture devices for Desktop audio recording.',
+    inputSchema: {},
+  },
   async () => {
     try {
       const audio = await listAudioDevices();
@@ -316,38 +403,41 @@ server.tool(
 );
 
 // 4. start_web_recording
-server.tool(
+server.registerTool(
   'start_web_recording',
-  'Start a Playwright + CDP Web recording session with selectable qualityPreset (draft/balanced/high/ultra), custom resolution/fps, visual telemetry overlay, and optional in-page audio capture (recordAudio=true captures Web Audio & <audio>/<video> even headlessly).',
   {
-    url: z.string().optional().describe('Optional URL (http/https/file) to navigate to immediately.'),
-    label: z.string().optional().describe('Short label used in the recording session folder name.'),
-    qualityPreset: qualityPresetEnum,
-    width: z.number().int().min(320).max(3840).optional().describe('Viewport width override in CSS pixels.'),
-    height: z.number().int().min(240).max(2160).optional().describe('Viewport height override in CSS pixels.'),
-    targetFps: z.number().int().min(10).max(60).optional().describe('Target video framerate (10-60fps, default from preset).'),
-    jpegQuality: z.number().int().min(50).max(100).optional().describe('CDP frame JPEG quality (50-100, default from preset).'),
-    crf: z.number().int().min(14).max(35).optional().describe('Default H.264 export quality CRF (14-35, lower = sharper).'),
-    recordAudio: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Capture in-page Web Audio (AudioContext) and <audio>/<video> sound tracks into the exported MP4.'),
-    maxDurationSec: z.number().int().min(5).max(600).optional().default(180).describe('Safety cap on capture duration in seconds.'),
-    headless: z.boolean().optional().default(true).describe('Run browser headless (true) or visible window (false).'),
-    waitUntil: z
-      .enum(['load', 'domcontentloaded', 'networkidle', 'commit'])
-      .optional()
-      .default('load'),
-    showCursor: z.boolean().optional().default(true).describe('Render visible virtual mouse cursor in the recording.'),
-    showClicks: z.boolean().optional().default(true).describe('Render expanding ripple rings on clicks.'),
-    showHud: z.boolean().optional().default(true).describe('Render compact ms clock, frame counter, live FPS, and step banner.'),
-    hudPosition: z
-      .enum(['top-right', 'top-left', 'bottom-right', 'bottom-left'])
-      .optional()
-      .default('top-right'),
-    executablePath: z.string().optional().describe('Optional explicit Chromium/Chrome/Edge executable path.'),
-    outputDir: z.string().optional().describe('Optional base directory where the session folder will be created.'),
+    description:
+      'Start a Playwright + CDP Web recording session with selectable qualityPreset (draft/balanced/high/ultra), custom resolution/fps, visual telemetry overlay, and optional in-page audio capture (recordAudio=true captures Web Audio & <audio>/<video> even headlessly without stealing focus).',
+    inputSchema: {
+      url: z.string().optional().describe('Optional URL (http/https/file) to navigate to immediately.'),
+      label: z.string().optional().describe('Short label used in the recording session folder name.'),
+      qualityPreset: qualityPresetEnum,
+      width: z.number().int().min(320).max(3840).optional().describe('Viewport width override in CSS pixels.'),
+      height: z.number().int().min(240).max(2160).optional().describe('Viewport height override in CSS pixels.'),
+      targetFps: z.number().int().min(10).max(60).optional().describe('Target video framerate (10-60fps, default from preset).'),
+      jpegQuality: z.number().int().min(50).max(100).optional().describe('CDP frame JPEG quality (50-100, default from preset).'),
+      crf: z.number().int().min(14).max(35).optional().describe('Default H.264 export quality CRF (14-35, lower = sharper).'),
+      recordAudio: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Capture in-page Web Audio (AudioContext) and <audio>/<video> sound tracks into the exported MP4.'),
+      maxDurationSec: z.number().int().min(5).max(600).optional().default(180).describe('Safety cap on capture duration in seconds.'),
+      headless: z.boolean().optional().default(true).describe('Run browser headless (true) or visible window (false).'),
+      waitUntil: z
+        .enum(['load', 'domcontentloaded', 'networkidle', 'commit'])
+        .optional()
+        .default('load'),
+      showCursor: z.boolean().optional().default(true).describe('Render visible virtual mouse cursor in the recording.'),
+      showClicks: z.boolean().optional().default(true).describe('Render expanding ripple rings on clicks.'),
+      showHud: z.boolean().optional().default(true).describe('Render compact ms clock, frame counter, live FPS, and step banner.'),
+      hudPosition: z
+        .enum(['top-right', 'top-left', 'bottom-right', 'bottom-left'])
+        .optional()
+        .default('top-right'),
+      executablePath: z.string().optional().describe('Optional explicit Chromium/Chrome/Edge executable path.'),
+      outputDir: z.string().optional().describe('Optional base directory where the session folder will be created.'),
+    },
   },
   async (params) => {
     try {
@@ -395,12 +485,15 @@ server.tool(
 );
 
 // 5. run_web_actions
-server.tool(
+server.registerTool(
   'run_web_actions',
-  'Execute a batched sequence of user interactions inside an active Web recording session (smooth cursor glides, clicks, hovers, scrolls, drags, waits, markers) and return exact video timestamps for each step.',
   {
-    sessionId: z.string().optional().describe('Active Web session ID (optional if only one session is active).'),
-    actions: z.array(webActionSchema).min(1).describe('Ordered list of actions to run.'),
+    description:
+      'Execute a batched sequence of user interactions inside an active Web recording session (smooth cursor glides, clicks, hovers, scrolls, drags, waits, markers) and return exact video timestamps for each step.',
+    inputSchema: {
+      sessionId: z.string().optional().describe('Active Web session ID (optional if only one session is active).'),
+      actions: z.array(webActionSchema).min(1).describe('Ordered list of actions to run.'),
+    },
   },
   async ({ sessionId, actions }) => {
     try {
@@ -420,56 +513,70 @@ server.tool(
 );
 
 // 6. start_desktop_recording
-server.tool(
+server.registerTool(
   'start_desktop_recording',
-  'Start an FFmpeg desktop, window, or region screen recording session with selectable qualityPreset, fps, maxDurationSec, and optional audio capture (audioMode="system" uses Windows WASAPI Loopback to record speaker output without Stereo Mix!).',
   {
-    label: z.string().optional().describe('Short label used in the recording session folder name.'),
-    qualityPreset: qualityPresetEnum,
-    captureMode: z
-      .enum(['auto', 'screen', 'region', 'window_bounds', 'window_gdi'])
-      .optional()
-      .default('auto')
-      .describe('auto selects region if region provided, window_bounds if windowTitle provided, otherwise full screen.'),
-    windowTitle: z
-      .string()
-      .optional()
-      .describe('Case-insensitive substring matching a visible window title or process name (call list_windows first).'),
-    region: z
-      .object({
-        x: z.number().int().min(0),
-        y: z.number().int().min(0),
-        width: z.number().int().min(32),
-        height: z.number().int().min(32),
-      })
-      .optional()
-      .describe('Explicit physical pixel rectangle to record.'),
-    fps: z.number().int().min(5).max(60).optional().describe('Capture framerate override (5-60fps).'),
-    audioMode: z
-      .enum(['none', 'system', 'mic', 'dshow'])
-      .optional()
-      .default('none')
-      .describe('Audio capture mode: none (video only), system (Windows WASAPI Loopback / Linux pulse monitor), mic (default input), or dshow (specific audioDevice).'),
-    audioDevice: z
-      .string()
-      .optional()
-      .describe('Optional audio device name/index from list_audio_devices (for dshow/mic/avfoundation/pulse).'),
-    drawMouse: z.boolean().optional().default(true).describe('Include OS mouse pointer in the capture.'),
-    focusWindow: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('On Windows, bring matched window to foreground before starting window_bounds capture.'),
-    maxDurationSec: z
-      .number()
-      .int()
-      .min(2)
-      .max(600)
-      .optional()
-      .default(120)
-      .describe('Safety cap on recording length in seconds.'),
-    displayIndex: z.number().int().min(0).optional().default(0).describe('macOS avfoundation screen index.'),
-    outputDir: z.string().optional().describe('Optional base directory where the session folder will be created.'),
+    description:
+      'Start a Desktop / Window / Region recording session. On Windows, targeting a window via hwnd (e.g. cua-driver window_id) or windowTitle defaults to captureMode="window_background" (PrintWindow PW_RENDERFULLCONTENT) — 100% zero focus steal and occlusion-proof even behind other windows! Supports cropRect (window-relative crop, e.g. Antigravity built-in browser pane) and audioMode="process" (per-PID WASAPI audio isolation) or "system".',
+    inputSchema: {
+      label: z.string().optional().describe('Short label used in the recording session folder name.'),
+      qualityPreset: qualityPresetEnum,
+      captureMode: z
+        .enum(['auto', 'window_background', 'window_bounds', 'window_gdi', 'region', 'screen'])
+        .optional()
+        .default('auto')
+        .describe(
+          'auto picks window_background on Windows when hwnd or windowTitle is supplied (zero focus steal, occlusion-proof!), region when region is given, else full screen.'
+        ),
+      hwnd: z
+        .number()
+        .int()
+        .optional()
+        .describe('Direct native window handle (HWND / cua-driver window_id). Ideal for zero-focus collaboration with cua-driver.'),
+      windowTitle: z
+        .string()
+        .optional()
+        .describe('Case-insensitive substring matching a visible window title or process name (call list_windows first).'),
+      cropRect: rectSchema
+        .optional()
+        .describe('Window-relative pixel crop rectangle for window_background (e.g., record only Antigravity side-pane browser).'),
+      region: rectSchema
+        .optional()
+        .describe('Explicit screen-absolute physical pixel rectangle for captureMode="region".'),
+      fps: z.number().int().min(5).max(60).optional().describe('Capture framerate override (5-60fps).'),
+      audioMode: z
+        .enum(['none', 'system', 'process', 'mic', 'dshow'])
+        .optional()
+        .default('none')
+        .describe(
+          'Audio capture: none (video only), process (Windows per-PID WASAPI isolated process tree audio!), system (default speaker loopback), mic, or dshow.'
+        ),
+      audioPid: z
+        .number()
+        .int()
+        .optional()
+        .describe('Target PID for audioMode="process" (defaults automatically to the matched window PID when available).'),
+      audioDevice: z
+        .string()
+        .optional()
+        .describe('Optional audio device name/index from list_audio_devices (for dshow/mic/avfoundation/pulse).'),
+      drawMouse: z.boolean().optional().default(true).describe('Include OS mouse pointer in gdigrab/screen capture modes.'),
+      focusWindow: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('On Windows, bring matched window to foreground before starting (leave false for zero-focus background recording).'),
+      maxDurationSec: z
+        .number()
+        .int()
+        .min(2)
+        .max(600)
+        .optional()
+        .default(120)
+        .describe('Safety cap on recording length in seconds.'),
+      displayIndex: z.number().int().min(0).optional().default(0).describe('macOS avfoundation screen index.'),
+      outputDir: z.string().optional().describe('Optional base directory where the session folder will be created.'),
+    },
   },
   async (params) => {
     try {
@@ -479,10 +586,13 @@ server.tool(
         sessionDir,
         qualityPreset: params.qualityPreset || 'balanced',
         captureMode: params.captureMode,
+        hwnd: params.hwnd,
         windowTitle: params.windowTitle,
+        cropRect: params.cropRect,
         region: params.region,
         fps: params.fps,
         audioMode: params.audioMode,
+        audioPid: params.audioPid,
         audioDevice: params.audioDevice,
         drawMouse: params.drawMouse,
         focusWindow: params.focusWindow,
@@ -497,7 +607,7 @@ server.tool(
         sessionDir: session.sessionDir,
         captureInfo: session.captureInfo,
         nextStep:
-          'Perform your desktop/UI test actions (optionally call add_marker at key transitions), then call stop_recording to finalize the MP4 and inspect it via read_file.',
+          'Perform your desktop/UI test actions (e.g. background cua-driver steps or Antigravity built-in browser actions, optionally call add_marker), then call stop_recording to finalize the MP4 and inspect via read_file.',
       });
     } catch (err) {
       return errJson(err);
@@ -505,45 +615,51 @@ server.tool(
   }
 );
 
-// 7. record_timed (one-shot timed recording for either Web or Desktop)
-server.tool(
+// 7. record_timed
+server.registerTool(
   'record_timed',
-  'One-shot timed recording for either Web or Desktop engine: choose exact durationSec, qualityPreset, and audio settings, optionally run web actions, automatically stop & export MP4 (plus audio analysis & waveform if audio enabled), and return videoPath in a single call.',
   {
-    engine: z.enum(['web', 'desktop']).describe('Recording engine to use.'),
-    durationSec: z.number().min(0.5).max(120).describe('How long to record in seconds (for web, extra observation hold after optional actions).'),
-    label: z.string().optional().describe('Short label for the session folder.'),
-    qualityPreset: qualityPresetEnum,
-    // Web options
-    url: z.string().optional().describe('[Web] Target URL to open and record.'),
-    actions: z.array(webActionSchema).optional().describe('[Web] Optional actions to execute before holding for durationSec.'),
-    width: z.number().int().min(320).max(3840).optional(),
-    height: z.number().int().min(240).max(2160).optional(),
-    targetFps: z.number().int().min(10).max(60).optional(),
-    crf: z.number().int().min(14).max(35).optional(),
-    headless: z.boolean().optional().default(true),
-    showCursor: z.boolean().optional().default(true),
-    showClicks: z.boolean().optional().default(true),
-    showHud: z.boolean().optional().default(true),
-    recordAudio: z.boolean().optional().default(false).describe('[Web] Capture in-page audio.'),
-    // Desktop options
-    captureMode: z.enum(['auto', 'screen', 'region', 'window_bounds', 'window_gdi']).optional().default('auto'),
-    windowTitle: z.string().optional().describe('[Desktop] Window title substring.'),
-    region: z
-      .object({
-        x: z.number().int().min(0),
-        y: z.number().int().min(0),
-        width: z.number().int().min(32),
-        height: z.number().int().min(32),
-      })
-      .optional(),
-    audioMode: z.enum(['none', 'system', 'mic', 'dshow']).optional().default('none').describe('[Desktop] Audio capture mode.'),
-    audioDevice: z.string().optional(),
-    focusWindow: z.boolean().optional().default(false),
-    // Export options
-    burnTimestamp: z.boolean().optional().default(false),
-    exportAudioMp3: z.boolean().optional().default(false),
-    outputDir: z.string().optional(),
+    description:
+      'One-shot timed recording for either Web or Desktop engine: choose exact durationSec, qualityPreset, zero-focus window_background/hwnd, and audio settings (including per-PID audioMode="process"), automatically stop & export MP4 + audio diagnostics in one call.',
+    inputSchema: {
+      engine: z.enum(['web', 'desktop']).describe('Recording engine to use.'),
+      durationSec: z.number().min(0.5).max(120).describe('How long to record in seconds.'),
+      label: z.string().optional().describe('Short label for the session folder.'),
+      qualityPreset: qualityPresetEnum,
+      // Web options
+      url: z.string().optional().describe('[Web] Target URL to open and record.'),
+      actions: z.array(webActionSchema).optional().describe('[Web] Optional actions to execute before holding for durationSec.'),
+      width: z.number().int().min(320).max(3840).optional(),
+      height: z.number().int().min(240).max(2160).optional(),
+      targetFps: z.number().int().min(10).max(60).optional(),
+      crf: z.number().int().min(14).max(35).optional(),
+      headless: z.boolean().optional().default(true),
+      showCursor: z.boolean().optional().default(true),
+      showClicks: z.boolean().optional().default(true),
+      showHud: z.boolean().optional().default(true),
+      recordAudio: z.boolean().optional().default(false).describe('[Web] Capture in-page audio.'),
+      // Desktop options
+      captureMode: z
+        .enum(['auto', 'window_background', 'window_bounds', 'window_gdi', 'region', 'screen'])
+        .optional()
+        .default('auto'),
+      hwnd: z.number().int().optional().describe('[Desktop] Direct HWND / cua-driver window_id.'),
+      windowTitle: z.string().optional().describe('[Desktop] Window title substring.'),
+      cropRect: rectSchema.optional().describe('[Desktop] Window-relative crop rect for window_background.'),
+      region: rectSchema.optional(),
+      audioMode: z
+        .enum(['none', 'system', 'process', 'mic', 'dshow'])
+        .optional()
+        .default('none')
+        .describe('[Desktop] Audio capture mode.'),
+      audioPid: z.number().int().optional().describe('[Desktop] Target PID for audioMode="process".'),
+      audioDevice: z.string().optional(),
+      focusWindow: z.boolean().optional().default(false),
+      // Export options
+      burnTimestamp: z.boolean().optional().default(false),
+      exportAudioMp3: z.boolean().optional().default(false),
+      outputDir: z.string().optional(),
+    },
   },
   async (params) => {
     let session = null;
@@ -584,10 +700,13 @@ server.tool(
           sessionDir,
           qualityPreset: params.qualityPreset || 'balanced',
           captureMode: params.captureMode,
+          hwnd: params.hwnd,
           windowTitle: params.windowTitle,
+          cropRect: params.cropRect,
           region: params.region,
           fps: params.targetFps,
           audioMode: params.audioMode,
+          audioPid: params.audioPid,
           audioDevice: params.audioDevice,
           focusWindow: params.focusWindow,
           maxDurationSec: Math.ceil(params.durationSec + 10),
@@ -619,12 +738,15 @@ server.tool(
 );
 
 // 8. add_marker
-server.tool(
+server.registerTool(
   'add_marker',
-  'Record a named timestamp bookmark during an active Web or Desktop recording so you can jump straight to that time range with inspect_clip afterward.',
   {
-    sessionId: z.string().optional().describe('Active session ID (optional if only one session is active).'),
-    label: z.string().min(1).describe('Short descriptive bookmark label (e.g., "modal-open", "chime-trigger").'),
+    description:
+      'Record a named timestamp bookmark during an active Web or Desktop recording so you can jump straight to that time range with inspect_clip afterward.',
+    inputSchema: {
+      sessionId: z.string().optional().describe('Active session ID (optional if only one session is active).'),
+      label: z.string().min(1).describe('Short descriptive bookmark label (e.g., "modal-open", "chime-trigger").'),
+    },
   },
   async ({ sessionId, label }) => {
     try {
@@ -646,46 +768,49 @@ server.tool(
   }
 );
 
-// 9. stop_recording
-server.tool(
+// 9. stop_recording (NO _meta.ui -> playback stays strictly OFF by default!)
+server.registerTool(
   'stop_recording',
-  'Stop an active Web or Desktop recording, transcode it into a clean H.264 MP4 (muxing audio if recorded), optionally analyze audio loudness/silences/waveform PNG, save session-report.json, and return paths ready for read_file.',
   {
-    sessionId: z.string().optional().describe('Active session ID (optional if only one session is active).'),
-    qualityPreset: qualityPresetEnum,
-    maxWidth: z.number().int().min(320).max(2560).optional().describe('Max output width override in pixels.'),
-    targetFps: z.number().int().min(10).max(60).optional().describe('Export framerate override (10-60fps).'),
-    crf: z.number().int().min(14).max(35).optional().describe('H.264 quality factor override (14-35, lower = sharper).'),
-    slowFactor: z
-      .number()
-      .min(1)
-      .max(10)
-      .optional()
-      .default(1)
-      .describe('Optional playback slow-down multiplier applied directly to the exported overview MP4 (1 = real-time).'),
-    burnTimestamp: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Burn FFmpeg real-time timestamp and frame number into bottom-left corner.'),
-    trimStatic: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Drop prolonged static idle frames to compress long waits (disables audio muxing).'),
-    includeAudio: z
-      .boolean()
-      .optional()
-      .describe('Preserve/mux audio track (defaults to true when session captured audio, false otherwise).'),
-    exportAudioMp3: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe('Also export a standalone MP3 audio file alongside recording.mp4 for direct audio inspection.'),
-    analyzeAudio: z
-      .boolean()
-      .optional()
-      .describe('Run loudness/clipping/silence analysis and render waveform.png when audio is present (default true).'),
+    description:
+      'Stop an active Web or Desktop recording, transcode it into a clean H.264 MP4 (muxing audio if recorded), optionally analyze audio loudness/silences/waveform PNG, save session-report.json, and return paths ready for read_file. Does NOT auto-open any playback UI.',
+    inputSchema: {
+      sessionId: z.string().optional().describe('Active session ID (optional if only one session is active).'),
+      qualityPreset: qualityPresetEnum,
+      maxWidth: z.number().int().min(320).max(2560).optional().describe('Max output width override in pixels.'),
+      targetFps: z.number().int().min(10).max(60).optional().describe('Export framerate override (10-60fps).'),
+      crf: z.number().int().min(14).max(35).optional().describe('H.264 quality factor override (14-35, lower = sharper).'),
+      slowFactor: z
+        .number()
+        .min(1)
+        .max(10)
+        .optional()
+        .default(1)
+        .describe('Optional playback slow-down multiplier applied directly to the exported overview MP4 (1 = real-time).'),
+      burnTimestamp: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Burn FFmpeg real-time timestamp and frame number into bottom-left corner.'),
+      trimStatic: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Drop prolonged static idle frames to compress long waits (disables audio muxing).'),
+      includeAudio: z
+        .boolean()
+        .optional()
+        .describe('Preserve/mux audio track (defaults to true when session captured audio, false otherwise).'),
+      exportAudioMp3: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Also export a standalone MP3 audio file alongside recording.mp4 for direct audio inspection.'),
+      analyzeAudio: z
+        .boolean()
+        .optional()
+        .describe('Run loudness/clipping/silence analysis and render waveform.png when audio is present (default true).'),
+    },
   },
   async (params) => {
     try {
@@ -698,54 +823,49 @@ server.tool(
   }
 );
 
-// 10. inspect_clip
-server.tool(
+// 10. inspect_clip (NO _meta.ui -> playback stays strictly OFF by default!)
+server.registerTool(
   'inspect_clip',
-  'Extract a slow-motion MP4 clip (time-stretched 4x-20x with original real-world timestamps burned in), an optional NxM frame contact-sheet PNG, and (when source has audio) an isolated clip MP3 + clip waveform PNG for [startSec, endSec].',
   {
-    videoPathOrSessionId: z
-      .string()
-      .describe('Absolute path to an existing video file OR a completed sessionId returned by stop_recording.'),
-    startSec: z.number().min(0).describe('Start timestamp in seconds (real video time).'),
-    endSec: z.number().min(0.1).optional().describe('End timestamp in seconds (defaults to startSec + 3s, clamped to duration).'),
-    slowFactor: z
-      .number()
-      .min(1)
-      .max(20)
-      .optional()
-      .default(5)
-      .describe('Slow-motion stretch factor (e.g. 5 = 5x slower, giving ~5 real FPS visibility under 1 FPS video sampling).'),
-    maxWidth: z.number().int().min(320).max(2560).optional().default(1280),
-    crop: z
-      .object({
-        x: z.number().int().min(0),
-        y: z.number().int().min(0),
-        width: z.number().int().min(32),
-        height: z.number().int().min(32),
-      })
-      .optional()
-      .describe('Optional pixel crop rectangle to zoom into a specific UI component.'),
-    burnTimestamp: z.boolean().optional().default(true).describe('Burn original real-world timestamp and frame index into frames.'),
-    includeContactSheet: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe('Also render a grid PNG (contact sheet) of evenly spaced timestamped frames across [startSec, endSec].'),
-    gridCols: z.number().int().min(2).max(8).optional().default(4),
-    gridRows: z.number().int().min(1).max(8).optional().default(4),
-    extractAudio: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe('When the source video contains audio, also extract clip_audio.mp3 + clip_waveform.png for this interval.'),
-    audioTempo: z
-      .number()
-      .min(0.5)
-      .max(2.0)
-      .optional()
-      .default(1)
-      .describe('Pitch-preserved audio tempo for extracted clip MP3 (1 = normal speed, 0.5 = half-speed slow listening).'),
-    label: z.string().optional().default('clip').describe('Short filename label for the generated clip.'),
+    description:
+      'Extract a slow-motion MP4 clip (time-stretched 4x-20x with original real-world timestamps burned in), an optional NxM frame contact-sheet PNG, and (when source has audio) an isolated clip MP3 + clip waveform PNG for [startSec, endSec].',
+    inputSchema: {
+      videoPathOrSessionId: z
+        .string()
+        .describe('Absolute path to an existing video file OR a completed sessionId returned by stop_recording.'),
+      startSec: z.number().min(0).describe('Start timestamp in seconds (real video time).'),
+      endSec: z.number().min(0.1).optional().describe('End timestamp in seconds (defaults to startSec + 3s, clamped to duration).'),
+      slowFactor: z
+        .number()
+        .min(1)
+        .max(20)
+        .optional()
+        .default(5)
+        .describe('Slow-motion stretch factor (e.g. 5 = 5x slower, giving ~5 real FPS visibility under 1 FPS video sampling).'),
+      maxWidth: z.number().int().min(320).max(2560).optional().default(1280),
+      crop: rectSchema.optional().describe('Optional pixel crop rectangle to zoom into a specific UI component.'),
+      burnTimestamp: z.boolean().optional().default(true).describe('Burn original real-world timestamp and frame index into frames.'),
+      includeContactSheet: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe('Also render a grid PNG (contact sheet) of evenly spaced timestamped frames across [startSec, endSec].'),
+      gridCols: z.number().int().min(2).max(8).optional().default(4),
+      gridRows: z.number().int().min(1).max(8).optional().default(4),
+      extractAudio: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe('When the source video contains audio, also extract clip_audio.mp3 + clip_waveform.png for this interval.'),
+      audioTempo: z
+        .number()
+        .min(0.5)
+        .max(2.0)
+        .optional()
+        .default(1)
+        .describe('Pitch-preserved audio tempo for extracted clip MP3 (1 = normal speed, 0.5 = half-speed slow listening).'),
+      label: z.string().optional().default('clip').describe('Short filename label for the generated clip.'),
+    },
   },
   async (params) => {
     try {
@@ -781,19 +901,22 @@ server.tool(
 );
 
 // 11. analyze_audio
-server.tool(
+server.registerTool(
   'analyze_audio',
-  'Run FFmpeg audio diagnostics (mean/max dB loudness, clipping detection, silence & active-sound millisecond intervals, waveform PNG, and optional MP3 export) on any video/audio file or completed sessionId.',
   {
-    mediaPathOrSessionId: z.string().describe('Absolute path to a video/audio file OR a completed sessionId.'),
-    startSec: z.number().min(0).optional().describe('Optional start timestamp in seconds.'),
-    endSec: z.number().min(0.05).optional().describe('Optional end timestamp in seconds.'),
-    silenceNoiseDb: z.number().min(-90).max(-5).optional().default(-45).describe('Silence detection threshold in dB.'),
-    silenceMinDurationSec: z.number().min(0.05).max(10).optional().default(0.35),
-    renderWaveform: z.boolean().optional().default(true),
-    extractMp3: z.boolean().optional().default(true),
-    audioTempo: z.number().min(0.5).max(2.0).optional().default(1),
-    label: z.string().optional().default('audio_check'),
+    description:
+      'Run FFmpeg audio diagnostics (mean/max dB loudness, clipping detection, silence & active-sound millisecond intervals, waveform PNG, and optional MP3 export) on any video/audio file or completed sessionId.',
+    inputSchema: {
+      mediaPathOrSessionId: z.string().describe('Absolute path to a video/audio file OR a completed sessionId.'),
+      startSec: z.number().min(0).optional().describe('Optional start timestamp in seconds.'),
+      endSec: z.number().min(0.05).optional().describe('Optional end timestamp in seconds.'),
+      silenceNoiseDb: z.number().min(-90).max(-5).optional().default(-45).describe('Silence detection threshold in dB.'),
+      silenceMinDurationSec: z.number().min(0.05).max(10).optional().default(0.35),
+      renderWaveform: z.boolean().optional().default(true),
+      extractMp3: z.boolean().optional().default(true),
+      audioTempo: z.number().min(0.5).max(2.0).optional().default(1),
+      label: z.string().optional().default('audio_check'),
+    },
   },
   async (params) => {
     try {
@@ -818,11 +941,14 @@ server.tool(
 );
 
 // 12. probe_video
-server.tool(
+server.registerTool(
   'probe_video',
-  'Inspect metadata (duration, resolution, FPS, video/audio codecs, sample rate, channels, file size) of any media file and get Gemini sampling guidance.',
   {
-    videoPathOrSessionId: z.string().describe('Absolute path to a video/audio file or completed sessionId.'),
+    description:
+      'Inspect metadata (duration, resolution, FPS, video/audio codecs, sample rate, channels, file size) of any media file and get Gemini sampling guidance.',
+    inputSchema: {
+      videoPathOrSessionId: z.string().describe('Absolute path to a video/audio file or completed sessionId.'),
+    },
   },
   async ({ videoPathOrSessionId }) => {
     try {
@@ -836,10 +962,13 @@ server.tool(
 );
 
 // 13. list_sessions
-server.tool(
+server.registerTool(
   'list_sessions',
-  'List currently active recording sessions and recent completed sessions with their exported video/audio paths.',
-  {},
+  {
+    description:
+      'List currently active recording sessions and recent completed sessions with their exported video/audio paths.',
+    inputSchema: {},
+  },
   async () => {
     try {
       return okJson(sessions.listAll());
@@ -850,17 +979,192 @@ server.tool(
 );
 
 // 14. cleanup_recordings
-server.tool(
+server.registerTool(
   'cleanup_recordings',
-  'Remove older recording directories while keeping the latest N sessions (never deletes active sessions).',
   {
-    keepLatest: z.number().int().min(0).max(500).optional().default(10),
-    outputDir: z.string().optional().describe('Optional custom recordings root directory.'),
+    description:
+      'Remove older recording directories while keeping the latest N sessions (never deletes active sessions).',
+    inputSchema: {
+      keepLatest: z.number().int().min(0).max(500).optional().default(10),
+      outputDir: z.string().optional().describe('Optional custom recordings root directory.'),
+    },
   },
   async ({ keepLatest, outputDir }) => {
     try {
       const res = sessions.cleanupOldRecordings({ keepLatest, outputDir });
       return okJson(res);
+    } catch (err) {
+      return errJson(err);
+    }
+  }
+);
+
+// 15. open_video_player (OPT-IN MCP App Player — strictly OFF by default!)
+server.registerTool(
+  'open_video_player',
+  {
+    title: 'Watch Video Player',
+    description:
+      'OPT-IN interactive side-pane video, frame-by-frame scrubber, contact-sheet, and waveform QA player. Playback UI is OFF by default — NEVER call this tool automatically after recording; ONLY call when the user explicitly asks to preview or replay a recording inside Antigravity.',
+    inputSchema: {
+      videoPathOrSessionId: z
+        .string()
+        .optional()
+        .describe('Optional sessionId or video path to pre-select (defaults to most recent completed session).'),
+      autoLoad: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Default false (shows opt-in gate so zero video bytes decode automatically). Pass true ONLY when the user explicitly asked to play now.'),
+    },
+    _meta: {
+      ui: {
+        resourceUri: PLAYER_RESOURCE_URI,
+      },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          {
+            type: 'aux_pane',
+            title: 'Watch Video Player',
+          },
+        ],
+      },
+    },
+  },
+  async ({ videoPathOrSessionId, autoLoad }) => {
+    try {
+      const recentSessions = sessions.listCompletedWithDisk(20);
+      const selected = videoPathOrSessionId
+        ? sessions.findSessionReport(videoPathOrSessionId)
+        : recentSessions[0] || null;
+
+      // Return compact metadata only (well under 1 MiB trajectory cap); actual video/images stream via app-only chunks!
+      const compactSession = selected
+        ? {
+            sessionId: selected.sessionId,
+            engine: selected.engine,
+            videoPath: selected.videoPath,
+            waveformPath: selected.waveformPath || null,
+            audioMuxed: Boolean(selected.audioMuxed),
+            metadata: selected.metadata || null,
+            audioAnalysis: selected.audioAnalysis || null,
+            markers: selected.markers || [],
+            clips: selected.clips || [],
+          }
+        : null;
+
+      const compactRecent = recentSessions.map((s) => ({
+        sessionId: s.sessionId,
+        engine: s.engine,
+        videoPath: s.videoPath,
+        waveformPath: s.waveformPath || null,
+        audioMuxed: Boolean(s.audioMuxed),
+        metadata: s.metadata || null,
+        audioAnalysis: s.audioAnalysis || null,
+        markers: s.markers || [],
+        clips: s.clips || [],
+      }));
+
+      const payload = {
+        autoLoad: Boolean(autoLoad),
+        sessionId: compactSession?.sessionId || null,
+        session: compactSession,
+        recentSessions: compactRecent,
+      };
+
+      return okJson(
+        {
+          playerOpened: true,
+          autoLoad: payload.autoLoad,
+          selectedSessionId: payload.sessionId,
+          availableSessionsCount: compactRecent.length,
+        },
+        payload
+      );
+    } catch (err) {
+      return errJson(err);
+    }
+  }
+);
+
+// --- APP-ONLY TOOLS (hidden from the model, callable ONLY by the MCP App UI) ---
+server.registerTool(
+  'app_list_sessions',
+  {
+    description: 'App-only tool: return recent completed sessions for the Watch Video QA Player.',
+    inputSchema: {},
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  async () => {
+    try {
+      const list = sessions.listCompletedWithDisk(25).map((s) => ({
+        sessionId: s.sessionId,
+        engine: s.engine,
+        videoPath: s.videoPath,
+        waveformPath: s.waveformPath || null,
+        audioMuxed: Boolean(s.audioMuxed),
+        metadata: s.metadata || null,
+        audioAnalysis: s.audioAnalysis || null,
+        markers: s.markers || [],
+        clips: s.clips || [],
+      }));
+      return okJson({ sessions: list }, { sessions: list });
+    } catch (err) {
+      return errJson(err);
+    }
+  }
+);
+
+server.registerTool(
+  'app_read_media_chunk',
+  {
+    description: 'App-only tool: stream bounded base64 chunks of an allowlisted recorded media file into the MCP App player.',
+    inputSchema: {
+      filePath: z.string().min(1),
+      offset: z.number().int().min(0).optional().default(0),
+      chunkBytes: z.number().int().min(4096).max(524288).optional().default(420000),
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  async ({ filePath, offset, chunkBytes }) => {
+    try {
+      if (!sessions.isAllowedMediaPath(filePath)) {
+        throw new Error(`Access denied or media file not found in allowed recording directories: ${filePath}`);
+      }
+      const abs = path.resolve(filePath);
+      const stat = fs.statSync(abs);
+      const totalBytes = stat.size;
+      const start = Math.min(totalBytes, Math.max(0, offset || 0));
+      const toRead = Math.max(0, Math.min(chunkBytes || 420000, totalBytes - start));
+      let base64 = '';
+      if (toRead > 0) {
+        const fd = fs.openSync(abs, 'r');
+        try {
+          const buf = Buffer.allocUnsafe(toRead);
+          const actual = fs.readSync(fd, buf, 0, toRead, start);
+          base64 = buf.subarray(0, actual).toString('base64');
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+      const payload = {
+        filePath: abs,
+        mimeType: mimeTypeForExt(abs),
+        offset: start,
+        bytesRead: toRead,
+        totalBytes,
+        eof: start + toRead >= totalBytes,
+        base64,
+      };
+      return okJson(payload, payload);
     } catch (err) {
       return errJson(err);
     }

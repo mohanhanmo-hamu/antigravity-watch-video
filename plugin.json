@@ -1,8 +1,8 @@
 {
   "name": "watch-video",
   "displayName": "Watch Video QA",
-  "version": "0.2.0",
-  "description": "Dual-engine video & audio QA plugin (Playwright CDP Web + FFmpeg/WASAPI Desktop) with quality presets, timed capture, slow-motion clips, contact sheets, and audio waveform diagnostics for Gemini native inspection.",
+  "version": "0.3.0",
+  "description": "Dual-engine video & audio QA plugin (Playwright CDP Web + Zero-Focus Windows Background HWND & Per-PID WASAPI Desktop) with slow-motion clips, contact sheets, audio waveform diagnostics, cua-driver collaboration, and an opt-in side-pane player.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "mohanhanmo-hamu",
@@ -15,7 +15,7 @@
   },
   "suggestedPrompts": [
     "用 high 画质录制 http://localhost:3000 的交互动画与音效，通过慢动作切片和音频波形排查视觉与声音 Bug",
-    "列出当前桌面窗口和音频设备，带系统声音录制指定应用 8 秒并交给 Gemini 做音画同步验收",
-    "检查当前录屏与音频捕获后端（check_environment）并按 draft/balanced/ultra 档位跑一次测试"
+    "不抢焦点后台录制指定桌面应用窗口（含按进程 PID 隔离录音），交给 Gemini 做动画与声音验收",
+    "打开 Watch Video Player 侧边栏回放最近一次录屏并逐帧检查动画细节"
   ]
 }
