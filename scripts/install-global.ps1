@@ -1,10 +1,12 @@
-<#
+﻿<#
 .SYNOPSIS
-  Links the watch_video plugin directory into ~/.gemini/config/plugins/watch-video
+  Installs the watch_video plugin into ~/.gemini/config/plugins/watch-video
   so Antigravity automatically discovers and loads it globally.
+
+  Uses a clean real-directory copy by default (Antigravity's Windows plugin
+  scanner skips directory junctions/symlinks). Re-run anytime to sync updates.
 #>
 param(
-    [switch]$Copy,
     [switch]$Uninstall
 )
 
@@ -30,18 +32,21 @@ if ($Uninstall) {
 
 New-Item -ItemType Directory -Force -Path $PluginsRoot | Out-Null
 
+# Remove legacy junction if present
 if (Test-Path $TargetPath) {
-    Write-Host "Target already exists: $TargetPath" -ForegroundColor Yellow
-    Write-Host "Run with -Uninstall first if you want to reinstall."
-    exit 1
+    $existing = Get-Item $TargetPath -Force
+    if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        cmd /c rmdir "$TargetPath"
+    }
 }
 
-if ($Copy) {
-    Copy-Item -Recurse -Force $PluginSource $TargetPath
-    Write-Host "Copied plugin to: $TargetPath" -ForegroundColor Green
-} else {
-    New-Item -ItemType Junction -Path $TargetPath -Target $PluginSource | Out-Null
-    Write-Host "Linked (Junction) $TargetPath -> $PluginSource" -ForegroundColor Green
+New-Item -ItemType Directory -Force -Path $TargetPath | Out-Null
+
+# Mirror cleanly while excluding VCS and temporary recording artifacts
+robocopy "$PluginSource" "$TargetPath" /MIR /XD ".git" "test\output" "recordings" ".watch-video-recordings" /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+if ($LASTEXITCODE -ge 8) {
+    throw "robocopy failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "Done! Antigravity will load 'watch-video' automatically on the next turn." -ForegroundColor Cyan
+Write-Host "Installed Watch Video QA plugin to: $TargetPath" -ForegroundColor Green
+Write-Host "Antigravity discovers it automatically — available on the next turn!" -ForegroundColor Cyan
