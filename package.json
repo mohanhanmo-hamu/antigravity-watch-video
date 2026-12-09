@@ -1,7 +1,7 @@
 {
   "name": "watch-video-plugin",
-  "version": "0.1.0",
-  "description": "Dual-engine (Playwright Web + FFmpeg Desktop) video recording & slow-motion animation QA plugin for Antigravity / Gemini.",
+  "version": "0.2.0",
+  "description": "Dual-engine (Playwright Web + FFmpeg/WASAPI Desktop) video & audio recording and slow-motion visual QA plugin for Antigravity / Gemini.",
   "type": "module",
   "main": "src/mcp-server.mjs",
   "engines": {
