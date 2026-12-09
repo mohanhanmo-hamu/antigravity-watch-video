@@ -5,6 +5,25 @@ All notable changes to the `watch-video` Antigravity plugin will be documented i
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-09
+
+### Added
+- **Model-Selectable Quality Presets & Timing Controls** (`src/utils/presets.mjs`):
+  - Added `qualityPreset` (`draft`: 480p/15fps/crf28, `balanced`: 720p/30fps/crf23, `high`: 900p/30fps/crf19, `ultra`: 1080p/60fps/crf16) plus per-field overrides (`width`, `height`, `targetFps`, `jpegQuality`, `crf`).
+  - Added one-shot **`record_timed`** MCP tool for fixed-duration Web or Desktop captures in a single tool call.
+- **Web In-Page Audio Capture** (`src/overlay/audio-capture-script.mjs`, `src/engines/web-engine.mjs`):
+  - Captures in-page Web Audio (`AudioContext` / `webkitAudioContext`) and `<audio>`/`<video>` playback via non-intrusive `MediaRecorder` hook with drift-free silent keepalive, even in headless Chrome (`recordAudio: true`), and mixes multi-page audio segments into `recording.mp4` with exact millisecond alignment.
+- **Desktop System Audio & Device Enumeration** (`src/engines/wasapi-loopback.mjs`, `src/engines/desktop-engine.mjs`):
+  - Added zero-dependency **Windows WASAPI Loopback** capture (records default speaker output without requiring Stereo Mix) with wall-clock silence padding for tight A/V sync (`audioMode: "system"`), plus DirectShow mic/device capture, macOS `avfoundation` audio, and Linux PulseAudio/PipeWire `*.monitor` capture.
+  - Added **`list_audio_devices`** MCP tool.
+- **Audio Diagnostics, Waveform Rendering & Clip Audio Export** (`src/media/video-processor.mjs`):
+  - Added **`analyze_audio`** MCP tool (`volumedetect`, `silencedetect`, active sound intervals, `possibleClipping` / `effectivelySilent` flags, high-contrast `waveform.png`, and optional MP3 export with pitch-preserved `atempo`).
+  - Upgraded `stop_recording` to auto-mux recorded audio, auto-run audio diagnostics & waveform rendering, and optionally export a standalone MP3 (`exportAudioMp3: true`).
+  - Upgraded `inspect_clip` to extract synchronized `clipAudioPath` MP3 (supporting `audioTempo: 0.5` slow listening) and `clipWaveformPath` alongside slow-motion MP4 and NxM contact sheet PNG.
+- **Upgraded Skill, Rule & Audio+Animation Test Lab**:
+  - Updated `skills/watch-video/SKILL.md` and `rules/AGENTS.md` for quality/duration selection and audio QA workflows.
+  - Added Web Audio chime, intentional clipping distortion buzz, and arpeggio SFX to `test/fixtures/animation-bug-lab.html` and expanded `test/smoke-test.mjs` across all 14 MCP tools.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

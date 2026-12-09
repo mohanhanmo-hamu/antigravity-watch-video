@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Watch Video QA — Animation Bug Lab</title>
+    <title>Watch Video QA — Animation & Audio Bug Lab</title>
     <style>
       * {
         box-sizing: border-box;
@@ -71,7 +71,6 @@
         font-size: 16px;
         color: #e2e8f0;
       }
-      /* Continuous smooth orbital track for visible FPS / jank verification */
       .track {
         position: relative;
         height: 64px;
@@ -121,7 +120,6 @@
         font-size: 13px;
         font-weight: 600;
       }
-      /* Hover card with subtle layout-shift bug */
       .card-stack {
         display: flex;
         flex-direction: column;
@@ -152,10 +150,10 @@
         35% { height: 28px; opacity: 1; }
         100% { height: 0; opacity: 0; }
       }
-      /* Modal with planted 140ms crimson flash & horizontal jump glitch */
       .modal-backdrop {
         position: fixed;
         inset: 0;
+        z-index: 100;
         background: rgba(2, 6, 23, 0.68);
         display: flex;
         align-items: center;
@@ -185,7 +183,6 @@
           transform: translate3d(0, 32px, 0) scale(0.92);
           background: #1e293b;
         }
-        /* Planted 140ms bug: sudden crimson flash + 120px leftward jump mid-transition! */
         22% {
           opacity: 1;
           transform: translate3d(-120px, 6px, 0) scale(1.03);
@@ -217,20 +214,30 @@
         font-size: 14px;
         line-height: 1.5;
       }
+      .audio-badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        background: rgba(56, 189, 248, 0.16);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        color: #7dd3fc;
+      }
     </style>
   </head>
   <body>
     <header>
       <div>
-        <h1>Watch Video QA — Animation Bug Lab</h1>
-        <div class="subtitle">Planted transient glitches designed to be invisible to static screenshots</div>
+        <h1>Watch Video QA — Animation & Audio Bug Lab</h1>
+        <div class="subtitle">Planted transient visual glitches + Web Audio SFX (chime, clipping buzz, arpeggio)</div>
       </div>
+      <span class="audio-badge" id="audio-status">Audio Ready</span>
     </header>
 
     <div class="controls">
-      <button id="btn-open-modal">1. Open Modal (140ms Flash + Jump Bug)</button>
-      <button id="btn-tab-jank">2. Switch Tab (350ms Main-Thread Freeze)</button>
-      <button id="btn-trigger-shift">3. Trigger Hover Layout Shift</button>
+      <button id="btn-open-modal">1. Open Modal (140ms Flash + Chime)</button>
+      <button id="btn-tab-jank">2. Switch Tab (360ms Freeze + Clipping Buzz)</button>
+      <button id="btn-trigger-shift">3. Hover Shift (+ Arpeggio)</button>
     </div>
 
     <div class="stage">
@@ -265,17 +272,85 @@
       <div class="modal-card" id="modal-card">
         <h3 class="modal-title">Checkout Confirmation</h3>
         <p class="modal-desc">
-          When settled, this modal looks completely normal. Only frame-by-frame / slow-motion video reveals the transient crimson flash and horizontal jump mid-entrance.
+          When settled, this modal looks completely normal. Only slow-motion video and contact-sheet inspection reveal the transient 140ms crimson flash and horizontal jump mid-entrance.
         </p>
         <button id="btn-close-modal">Close Modal</button>
       </div>
     </div>
 
     <script>
-      // Smooth continuous orb oscillation at 60fps
+      let audioCtx = null;
+      function getAudio() {
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new Ctx();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
+      // Clean two-tone chime (C5 -> E5)
+      function playCleanChime() {
+        const ctx = getAudio();
+        const now = ctx.currentTime;
+        const notes = [523.25, 659.25];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.32, now + idx * 0.16 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.34);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.16);
+          osc.stop(now + idx * 0.16 + 0.36);
+        });
+        document.getElementById('audio-status').textContent = 'SFX: Clean Chime';
+      }
+
+      // Planted Audio Bug: Overdriven hard-clipping square buzz (> 0 dBFS!)
+      function playClippingBuzz() {
+        const ctx = getAudio();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, now);
+        gain.gain.setValueAtTime(2.2, now); // intentionally clips hard!
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.28);
+        document.getElementById('audio-status').textContent = 'SFX: Clipped Buzz (BUG)';
+      }
+
+      // Three-note arpeggio
+      function playArpeggio() {
+        const ctx = getAudio();
+        const now = ctx.currentTime;
+        [440, 554.37, 659.25].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+          gain.gain.setValueAtTime(0.25, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.22);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 0.24);
+        });
+        document.getElementById('audio-status').textContent = 'SFX: Arpeggio';
+      }
+
+      // Smooth continuous orb oscillation
       const orb = document.getElementById('orb');
       const track = document.getElementById('motion-track');
-      let start = performance.now();
+      const start = performance.now();
       function animateOrb(now) {
         const elapsed = (now - start) / 1000;
         const maxX = Math.max(200, track.clientWidth - 52);
@@ -285,18 +360,18 @@
       }
       requestAnimationFrame(animateOrb);
 
-      // Bug 1: Modal open with transient 140ms red flash & leftward jump
       const modal = document.getElementById('modal-backdrop');
       document.getElementById('btn-open-modal').addEventListener('click', () => {
+        playCleanChime();
         modal.classList.add('open');
       });
       document.getElementById('btn-close-modal').addEventListener('click', () => {
         modal.classList.remove('open');
       });
 
-      // Bug 2: Tab switch + 350ms synchronous main-thread freeze
       const tabBar = document.getElementById('tab-bar');
       document.getElementById('btn-tab-jank').addEventListener('click', () => {
+        playClippingBuzz();
         tabBar.classList.toggle('active-b');
         setTimeout(() => {
           const freezeEnd = performance.now() + 360;
@@ -306,9 +381,9 @@
         }, 120);
       });
 
-      // Bug 3: Brief layout-shift expansion pushing sibling card
       const cardPrimary = document.getElementById('card-primary');
       document.getElementById('btn-trigger-shift').addEventListener('click', () => {
+        playArpeggio();
         cardPrimary.classList.remove('hover-shift');
         void cardPrimary.offsetWidth;
         cardPrimary.classList.add('hover-shift');

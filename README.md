@@ -1,84 +1,52 @@
-# Watch Video QA (`watch-video`)
+# Watch Video QA (`watch-video` v0.2.0)
 
-> Dual-engine video recording & slow-motion visual QA plugin for **Google Antigravity / Gemini**.  
-> 让 Gemini 不再局限于低频静态截图，而是原生“看视频”+“慢动作逐帧复核”，精准捕捉动画闪烁、卡顿掉帧、布局抖动、层叠穿透与音画/过渡异常。
+> Dual-engine **video + audio** recording & slow-motion QA plugin for **Google Antigravity / Gemini**.  
+> 让 Gemini 原生“看视频 + 听声音 + 查慢动作 + 看波形图”，精准捕捉动画闪烁、卡顿掉帧、布局抖动、音效缺失、削波爆音与音画不同步。
 
-## 为什么做这个插件？
+## 核心特性（v0.2.0）
 
-1. **静态/低频截图看不见瞬态动画 Bug**：很多 100ms–500ms 的闪屏、元素跳变、缓动异常、掉帧卡顿，在交互结束后的稳态截图中完全正常。
-2. **原生看视频存在 ~1 FPS 采样盲区**：哪怕把测试过程录成原速 MP4 直接喂给模型，140ms 的异常依然可能落在两帧采样之间被完全跳过。
-3. **双引擎 + 慢动作切片 + 关键帧拼图**：
-   - **Web 引擎（Playwright + CDP `Page.startScreencast`）**：后台无头运行、不抢焦点、零遮挡、无需单独下载 Playwright FFmpeg；内置无侵入 Shadow DOM 视觉探针（虚拟光标、点击波纹、实时 rAF 毫秒计时器与 FPS 仪表、当前步骤横幅），同步采集 Console / PageError / Network 错误时间线。
-   - **Desktop 引擎（FFmpeg `gdigrab` / `avfoundation` / `x11grab`）**：支持全屏、自定义区域与 DPI 感知窗口边界录制（Windows 默认使用 `window_bounds` 区域截取，彻底避开 Electron / Chrome / DirectX 窗口在 GDI 模式下的黑屏问题），可录制原生桌面 App、游戏、模拟器或 Antigravity 内置浏览器面板。
-   - **慢动作精查 (`inspect_clip`)**：对任意 `[startSec, endSec]` 区间执行 **4×–20× 时间拉伸慢放**（先烧录原片真实毫秒时间戳再拉慢）并输出 **N×M 关键帧网格拼图（Contact Sheet PNG）**，用纯本地 FFmpeg 彻底打破 1 FPS 视觉采样盲区。
-
-## 目录结构
-
-```text
-watch_video/
-├── plugin.json                     # Antigravity 插件清单
-├── mcp_config.json                 # 本地 Stdio MCP Server 配置
-├── package.json                    # Node ESM 依赖（含 ffmpeg-static / ffprobe-static）
-├── assets/logo.svg                 # 插件图标
-├── rules/AGENTS.md                 # 动画/视觉流畅度验收自动路由规则
-├── skills/watch-video/SKILL.md     # Gemini 视觉 QA 两阶段审查 SOP
-├── src/
-│   ├── mcp-server.mjs              # 11 个 MCP 工具入口
-│   ├── session-manager.mjs         # 会话状态管理与退出优雅清理
-│   ├── engines/
-│   │   ├── web-engine.mjs          # Playwright + CDP 逐帧录制与交互执行器
-│   │   └── desktop-engine.mjs      # 跨平台 FFmpeg 桌面/窗口录制与窗口枚举
-│   ├── media/
-│   │   ├── ffmpeg-resolver.mjs     # 自动解析系统或内置 ffmpeg-static / ffprobe-static
-│   │   └── video-processor.mjs     # MP4 转码、时间戳烧录、慢动作切片、Contact Sheet 生成
-│   ├── overlay/
-│   │   └── telemetry-script.mjs    # 页面内虚拟光标、点击涟漪、毫秒/FPS HUD 注入脚本
-│   └── utils/paths.mjs             # 录制输出路径与会话目录工具
-├── scripts/
-│   └── install-global.ps1          # 一键挂载到 ~/.gemini/config/plugins/watch-video
-└── test/
-    ├── fixtures/animation-bug-lab.html  # 内置 3 类瞬态动画 Bug 的测试靶场
-    └── smoke-test.mjs              # 端到端 MCP 协议自动化测试
-```
+- **双引擎录屏 + 录音**
+  - **Web 引擎（Playwright + CDP `Page.startScreencast` + 页面内 Audio Hook）**：后台无头运行、零遮挡、无需单独下载 Playwright FFmpeg；内置无侵入 Shadow DOM 视觉探针（虚拟光标、点击涟漪、实时 `rAF` 毫秒时钟/FPS HUD、步骤横幅）以及**页面内音频捕获**（`recordAudio: true` 可在无头模式下干净录制 `AudioContext` 与 `<audio>`/`<video>` 音轨，不串入本机其他软件声音）。
+  - **Desktop 引擎（FFmpeg `gdigrab` / `avfoundation` / `x11grab` + 系统回环录音）**：支持全屏、自定义区域、DPI 感知窗口边界录制（Windows 默认 `window_bounds` 防 Electron/GPU 黑屏），**Windows 内置零依赖 WASAPI Loopback 捕获扬声器系统音频**（无需启用“立体声混音”），同时支持 `dshow` / `avfoundation` / `pulse` 麦克风或虚拟声卡设备。
+- **模型自主选画质、帧率与时长**
+  - 4 档画质预设 `qualityPreset`（同时支持单项参数覆盖）：
+    - `draft`：`854×480` / `15fps` / `crf 28`（长流程低 Token）
+    - `balanced`：`1280×720` / `30fps` / `crf 23`（默认日常 QA）
+    - `high`：`1600×900` / `30fps` / `crf 19`（细腻字体/微动效）
+    - `ultra`：`1920×1080` / `60fps` / `crf 16`（60fps 高帧率动效/WebGL）
+  - 支持一次性定时录制工具 `record_timed`（直接传 `durationSec` 一步录完并导出）与多轮交互录制（`start_*` → `run_web_actions` → `stop_recording`）。
+- **打破 1 FPS 视觉与听觉盲区**
+  - `inspect_clip`：任意 `[startSec, endSec]` 区间导出 **4×–20× 慢动作 MP4（带原片真实毫秒时间戳烧录）+ N×M 关键帧 Contact Sheet PNG + 独立切片 MP3（支持 `atempo=0.5` 保音调慢听）+ 片段波形图**。
+  - `analyze_audio`：FFmpeg `volumedetect` / `silencedetect` 自动检测平均/峰值响度、削波爆音（`possibleClipping`）、静音区间与精确有声时段，并渲染高对比度波形图 `waveform.png`。
 
 ## 快速安装与启用
-
-### 1. 安装依赖
 
 ```powershell
 cd watch_video
 npm install
+.\scripts\install-global.ps1   # 联接挂载到 ~/.gemini/config/plugins/watch-video（卸载传 -Uninstall）
 ```
 
-> 零额外二进制配置：插件自动复用本机 Chrome / Edge / Playwright Chromium，并自带 `ffmpeg-static` 与 `ffprobe-static`。如需指定自定义浏览器或 FFmpeg，可配置环境变量 `WATCH_VIDEO_BROWSER_PATH`、`WATCH_VIDEO_FFMPEG_PATH`、`WATCH_VIDEO_OUTPUT_DIR`。
+> 零额外二进制依赖：自动发现本机 Chrome / Edge / Playwright Chromium，并自带 `ffmpeg-static`、`ffprobe-static` 与原生 Windows WASAPI Loopback 模块。
 
-### 2. 在 Antigravity 中加载插件
-
-任选一种方式：
-
-- **方式 A（推荐，全局生效）**：运行脚本以目录联接（Junction）方式挂载到 `~/.gemini/config/plugins/watch-video`（源码修改实时生效）：
-  ```powershell
-  .\scripts\install-global.ps1
-  ```
-- **方式 B（仅当前工作区生效）**：在工作区 `.agents/plugins.json` 中注册父目录，或将本目录放进 `.agents/plugins/watch-video/`。
-
-加载后无需重启，下一轮对话即可在 Antigravity 中自动发现 `watch-video` 插件、Skill 和 MCP 工具。
-
-## MCP 工具清单（11 个）
+## MCP 工具清单（14 个）
 
 | 工具名 | 引擎/用途 | 核心能力 |
 | :--- | :--- | :--- |
-| `check_environment` | 诊断 | 检查浏览器路径、FFmpeg/FFprobe 能力、设备支持与活跃会话 |
+| `check_environment` | 诊断 | 检查浏览器、FFmpeg/FFprobe、系统录音能力、画质预设与活跃会话 |
 | `list_windows` | Desktop | 枚举可见桌面窗口及其 DPI 物理像素坐标 |
-| `start_web_recording` | Web | 启动 Playwright + CDP 逐帧录制会话，注入光标/点击波纹/FPS HUD |
-| `run_web_actions` | Web | 批量执行 `goto`/`click`/`hover`/`type`/`press`/`scroll`/`drag`/`wait`/`evaluate`/`marker` 并返回精确视频时间轴 |
-| `start_desktop_recording` | Desktop | 启动 FFmpeg 屏幕/窗口/区域录制（`auto` / `screen` / `region` / `window_bounds` / `window_gdi`） |
-| `add_marker` | 通用 | 在录制过程中打命名时间书签 |
-| `stop_recording` | 通用 | 优雅封装 H.264 MP4（支持 `slowFactor`、`burnTimestamp`、`trimStatic`、`maxWidth`）并写入 `session-report.json` |
-| `inspect_clip` | 核心分析 | 截取 `[startSec, endSec]` 生成 **慢动作 MP4（带原片真实时间戳）+ N×M 关键帧 Contact Sheet PNG**，支持区域 `crop` 放大 |
-| `probe_video` | 分析 | 使用 FFprobe 查看分辨率、帧率、时长、体积并给出慢动作倍数建议 |
-| `list_sessions` | 管理 | 查看正在录制与近期完成的会话及视频路径 |
-| `cleanup_recordings` | 管理 | 清理历史录制文件夹，保留最近 N 次记录 |
+| `list_audio_devices` | Audio | 列出系统回环（WASAPI / Pulse monitor）与麦克风/DirectShow 设备 |
+| `start_web_recording` | Web | 启动 Web 录制会话（可选 `qualityPreset`、`targetFps`、`recordAudio`、HUD 开关） |
+| `run_web_actions` | Web | 批量执行交互步骤（`goto`/`click`/`hover`/`type`/`scroll`/`drag`/`wait`/`marker` 等）并记录精确时间轴 |
+| `start_desktop_recording` | Desktop | 启动桌面/窗口/区域录制（可选 `qualityPreset`、`fps`、`audioMode: "none"\|"system"\|"mic"\|"dshow"`） |
+| `record_timed` | 通用 | 单次定时录制（指定 `engine`、`durationSec`、`qualityPreset` 与音频开关，一步录完导出） |
+| `add_marker` | 通用 | 在录制过程中插入命名时间书签 |
+| `stop_recording` | 通用 | 导出 H.264 MP4（自动混流音轨）、可选导出独立 MP3、自动生成音频诊断与波形图 |
+| `inspect_clip` | 精查 | 输出慢动作 MP4（带原片时间戳）+ N×M Contact Sheet PNG + 切片音频 MP3（支持 `0.5×` 保音调）+ 片段波形图 |
+| `analyze_audio` | 音频分析 | 响度/峰值/削波/静音与活跃发声区间检测 + 波形 PNG + 可选 MP3 导出 |
+| `probe_video` | 诊断 | 查看视频/音频流元数据、编码与 1 FPS 采样建议 |
+| `list_sessions` | 管理 | 查看活跃及近期完成的会话与产物路径 |
+| `cleanup_recordings` | 管理 | 按保留数量清理历史录制目录 |
 
 ## 运行端到端测试
 
@@ -86,10 +54,13 @@ npm install
 npm test
 ```
 
-测试脚本会通过真实 MCP Stdio 协议启动 `src/mcp-server.mjs`，打开内置动画靶场 `test/fixtures/animation-bug-lab.html`，自动执行交互录屏、导出全流程 MP4、围绕弹窗动画生成 6× 慢动作切片与 4×4 关键帧网格拼图，并验证 Desktop 引擎与视频元数据探测。
+测试脚本通过真实 MCP Stdio 协议驱动内置动画与音效靶场 `test/fixtures/animation-bug-lab.html`，端到端验证：
+- 14 个 MCP 工具与音频设备枚举；
+- Web 引擎 `recordAudio: true` 捕获 Web Audio 音轨、自动混流 MP4、导出 MP3 与波形图，并自动检出埋藏的削波爆音（`possibleClipping: true`）；
+- `inspect_clip` 生成 6× 慢动作 MP4 + 4×4 关键帧拼图 + 0.5× 保音调慢放音频 + 片段波形图；
+- `record_timed` 在 `draft` 档位导出 854×480 @ 15fps 精简视频；
+- Windows WASAPI Loopback 原生系统录音模块直测验证。
 
-> **关于 Windows 终端沙箱说明**：在受限沙箱终端（如 Antigravity 的 `run_command` 沙箱）中运行 `npm test` 时，Windows 会以 `ERROR_ACCESS_DENIED (error 5)` 禁止终端子进程访问宿主机桌面句柄，测试会自动跳过桌面实时抓取并提示说明；当插件通过 Antigravity `mcp_config.json` 在正常交互桌面下启动时，`list_windows` 和 `start_desktop_recording` 可完整抓取桌面与窗口画面。
+## 版本历史
 
-## 版本管理规范
-
-本项目遵循 [Semantic Versioning (SemVer)](https://semver.org/)，变更记录维护在 [CHANGELOG.md](./CHANGELOG.md)。
+遵循 [SemVer](https://semver.org/)，详见 [CHANGELOG.md](./CHANGELOG.md)。
