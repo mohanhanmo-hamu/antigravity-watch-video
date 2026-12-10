@@ -1,7 +1,7 @@
 {
   "name": "watch-video",
   "displayName": "Watch Video QA",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Dual-engine video & audio QA plugin (Playwright CDP Web + Zero-Focus Windows Background HWND & Per-PID WASAPI Desktop) with slow-motion clips, contact sheets, audio waveform diagnostics, cua-driver collaboration, and an opt-in side-pane player.",
   "logo": "assets/logo.svg",
   "author": {

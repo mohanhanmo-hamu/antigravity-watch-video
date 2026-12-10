@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -34,12 +35,20 @@ import { QUALITY_PRESETS, resolveQualityPreset } from './utils/presets.mjs';
 
 const PLAYER_RESOURCE_URI = 'ui://watch-video/player.html';
 const DEFAULT_PLAYER_HTML_PATH = path.join(PLUGIN_ROOT, 'ui', 'dist', 'player.html');
+const PACKAGE_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'package.json'), 'utf8'));
+    return pkg.version || '0.3.1';
+  } catch {
+    return '0.3.1';
+  }
+})();
 
 const sessions = new SessionManager();
 
 const server = new McpServer({
   name: 'watch-video',
-  version: '0.3.0',
+  version: PACKAGE_VERSION,
 });
 
 function okJson(data, structuredContent = undefined) {
@@ -312,7 +321,7 @@ server.registerTool(
       const browser = resolveBrowserExecutable();
       const audio = await listAudioDevices();
       return okJson({
-        version: '0.3.0',
+        version: PACKAGE_VERSION,
         platform: process.platform,
         arch: process.arch,
         nodeVersion: process.version,

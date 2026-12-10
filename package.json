@@ -1,22 +1,67 @@
 {
   "name": "antigravity-watch-video",
-  "version": "0.3.0",
-  "description": "Dual-engine (Playwright CDP Web + Zero-Focus Background HWND / Per-PID WASAPI Desktop) video & audio QA plugin with opt-in MCP App player for Antigravity / Gemini.",
+  "version": "0.3.1",
+  "description": "Video & audio QA MCP server and Antigravity plugin — catch transient UI animation glitches & audio clipping with slow-motion clips, contact sheets, waveforms, and zero-focus capture.",
+  "mcpName": "io.github.mohanhanmo-hamu/antigravity-watch-video",
   "license": "MIT",
   "author": "mohanhanmo-hamu <https://github.com/mohanhanmo-hamu>",
-  "homepage": "https://github.com/mohanhanmo-hamu/antigravity-watch-video",
+  "homepage": "https://github.com/mohanhanmo-hamu/antigravity-watch-video#readme",
+  "bugs": {
+    "url": "https://github.com/mohanhanmo-hamu/antigravity-watch-video/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/mohanhanmo-hamu/antigravity-watch-video.git"
   },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "gemini",
+    "ai-agent",
+    "video-qa",
+    "animation-testing",
+    "audio-analysis",
+    "waveform",
+    "slow-motion",
+    "contact-sheet",
+    "playwright",
+    "screen-recording",
+    "qa-automation",
+    "windows"
+  ],
   "type": "module",
   "main": "src/mcp-server.mjs",
+  "bin": {
+    "antigravity-watch-video": "./bin/watch-video.mjs",
+    "watch-video-mcp": "./bin/watch-video.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "ui/dist/",
+    "assets/logo.svg",
+    "skills/",
+    "rules/",
+    "plugin.json",
+    "mcp_config.json",
+    "server.json",
+    "glama.json",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "start": "node src/mcp-server.mjs",
     "build:ui": "node scripts/build-ui.mjs",
+    "prepack": "npm run build:ui",
     "test": "node test/smoke-test.mjs"
   },
   "dependencies": {

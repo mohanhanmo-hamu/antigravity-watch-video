@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -8,12 +9,20 @@ const __dirname = path.dirname(__filename);
 
 export const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
 
+function isInstalledInNodeModules(dirPath) {
+  const segments = path.resolve(dirPath).split(path.sep);
+  return segments.includes('node_modules');
+}
+
 export function getDefaultRecordingsRoot() {
   if (process.env.WATCH_VIDEO_OUTPUT_DIR) {
     return path.resolve(process.env.WATCH_VIDEO_OUTPUT_DIR);
   }
   if (process.env.PLUGIN_DATA) {
     return path.join(path.resolve(process.env.PLUGIN_DATA), 'recordings');
+  }
+  if (isInstalledInNodeModules(PLUGIN_ROOT)) {
+    return path.join(os.homedir(), '.watch-video', 'recordings');
   }
   return path.join(PLUGIN_ROOT, 'recordings');
 }

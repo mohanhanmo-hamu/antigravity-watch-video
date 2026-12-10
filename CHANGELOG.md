@@ -5,6 +5,17 @@ All notable changes to the `watch-video` Antigravity plugin will be documented i
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-10
+
+### Added
+- **Universal `npx` CLI Entry Point (`bin/watch-video.mjs`)**: Added `antigravity-watch-video` and `watch-video-mcp` bin commands (`--version`, `--help`, default stdio MCP server) for one-line usage across Claude Code, Cursor, Claude Desktop, Gemini CLI, Codex, and any MCP client.
+- **Official MCP Registry & Glama Metadata**: Added `server.json` (aligned with `server.schema.json`), `package.json#mcpName`, `glama.json`, npm `files` whitelist, and discovery `keywords`.
+- **Safe `npx` / `node_modules` Default Output Directory**: Automatically writes recordings to `~/.watch-video/recordings` when launched from `node_modules` (e.g. via `npx`) instead of inside ephemeral package caches.
+
+### Changed
+- Broadened English (`README.md`) and Chinese (`README.zh-CN.md`) documentation and package metadata to clearly support both universal MCP clients and full Antigravity Plugin installation.
+- Synced MCP server and environment version dynamically from `package.json`.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Watch Video QA Player', version: '0.3.0' }, {});
+const app = new App({ name: 'Watch Video QA Player', version: '0.3.1' }, {});
 
 const state = {
   sessions: [],

@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="./assets/logo.svg" width="112" height="112" alt="Watch Video QA Logo" />
-  <h1>Antigravity Watch Video (<code>watch-video</code>)</h1>
+  <img src="https://raw.githubusercontent.com/mohanhanmo-hamu/antigravity-watch-video/main/assets/logo.svg" width="112" height="112" alt="Watch Video QA Logo" />
+  <h1>Watch Video QA (<code>antigravity-watch-video</code>)</h1>
   <p>
-    <strong>Dual-engine video &amp; audio recording + slow-motion QA plugin for Google Antigravity &amp; Gemini.</strong><br/>
-    Give AI agents real eyes &amp; ears — zero-focus background window recording, per-PID audio isolation, 6&times; slow-motion clips, 4&times;4 timestamped contact sheets, audio waveform diagnostics, and an opt-in side-pane player.
+    <strong>Give AI coding agents real eyes &amp; ears — catch 140ms UI animation glitches &amp; audio clipping that screenshots and 1 FPS video miss.</strong><br/>
+    Dual-engine video &amp; audio QA <strong>MCP Server</strong> for <strong>Antigravity, Claude Code, Cursor, Gemini CLI &amp; any MCP client</strong> — featuring headless Playwright Web A/V capture, zero-focus Windows background window capture, per-PID audio isolation, 4&times;–20&times; slow-motion clips, timestamped contact sheets, audio waveform diagnostics, and an opt-in Antigravity side-pane player.
   </p>
 
   <p>
@@ -12,8 +12,8 @@
 
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-    <img src="https://img.shields.io/badge/Version-0.3.0-indigo.svg" alt="Version 0.3.0" />
-    <img src="https://img.shields.io/badge/Antigravity-Plugin%20(MCP%20%2B%20MCP%20App%20%2B%20Skill%20%2B%20Rule)-purple.svg" alt="Antigravity Plugin" />
+    <img src="https://img.shields.io/badge/Version-0.3.1-indigo.svg" alt="Version 0.3.1" />
+    <img src="https://img.shields.io/badge/MCP-Antigravity%20%7C%20Claude%20Code%20%7C%20Cursor%20%7C%20Gemini-purple.svg" alt="MCP Server and Antigravity Plugin" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Cross Platform" />
   </p>
 </div>
@@ -24,10 +24,11 @@
 
 Static screenshots only verify **settled states** — they miss transient animation defects. Even standard browser video recorders fail AI agents because multimodal models typically sample normal-speed video at **~1 FPS**, allowing 100ms–500ms flickers, jank, or layout jumps to fall completely between sampled frames.
 
-> **Coexistence by design**: `watch-video` **complements — and does NOT replace — Antigravity's built-in browser**. Keep using the built-in browser for routine browsing, live sidebar preview, and authenticated flows; use `watch-video`'s headless Web engine for high-fidelity animation/audio QA, or use its zero-focus Desktop `window_background` engine to record native desktop apps or Antigravity's own built-in browser pane directly.
+> **Works everywhere via MCP, native plugin in Antigravity**: Use `antigravity-watch-video` as a standalone **stdio MCP server** in Claude Code, Cursor, Claude Desktop, Gemini CLI, or Codex — or install it as a full **Antigravity Plugin** (MCP + Skill + Routing Rule + Opt-In Side-Pane Player). In Antigravity, it **complements and does NOT replace** the built-in browser: keep using the built-in browser for routine browsing and live previews, and invoke `watch-video` for high-fidelity animation/audio QA or zero-focus background capture of desktop apps and the built-in browser pane itself.
 
-| Capability | Low-Freq Screenshots | `@playwright/mcp` Video | Desktop Recorder MCPs | **Watch Video QA (`v0.3.0`)** |
+| Capability | Low-Freq Screenshots | `@playwright/mcp` Video | Desktop Recorder MCPs | **Watch Video QA (`v0.3.1`)** |
 | :--- | :---: | :---: | :---: | :---: |
+| **Works with Any MCP Client (`npx` / stdio)** | — | ✅ | Varies | ✅ (Antigravity, Claude Code, Cursor, Gemini CLI, Codex) |
 | **Web Headless Recording (Zero Focus Steal)** | ❌ | ✅ | ❌ | ✅ (CDP `Page.startScreencast`, up to 60fps) |
 | **Occlusion-Proof Background Desktop Window Recording** | ❌ | ❌ | Rare | ✅ (Windows `PrintWindow(PW_RENDERFULLCONTENT)` by `HWND` + window-relative `cropRect`) |
 | **Zero-Focus `cua-driver` Collaboration (Optional)** | ❌ | ❌ | ❌ | ✅ (Pairs `cua-driver` `window_id/pid` with background capture; works standalone without it) |
@@ -46,31 +47,45 @@ Captured end-to-end against [`test/fixtures/animation-bug-lab.html`](./test/fixt
 ### 1. Catching a 140ms Flash + 120px Jump Bug Missed by 1&times; Video
 At real-time 1&times; playback (~1 FPS sampling), frame `00:00` shows the idle dashboard and frame `00:01` shows the settled modal — **the 140ms crimson flash & leftward jump fell completely between frames**. Running `inspect_clip(slowFactor: 6, includeContactSheet: true)` immediately exposed every single glitch frame with original millisecond timestamps (`t=0.955s`–`1.305s`):
 
-![4x4 Contact Sheet catching 140ms crimson flash and horizontal jump](./assets/docs/contact-sheet-bug-demo.png)
+![4x4 Contact Sheet catching 140ms crimson flash and horizontal jump](https://raw.githubusercontent.com/mohanhanmo-hamu/antigravity-watch-video/main/assets/docs/contact-sheet-bug-demo.png)
 
 ### 2. Catching Web Audio Clipping & Verifying Trigger Sync
 With `recordAudio: true` in headless Chrome, all 3 Web Audio SFX events were captured cleanly (`0.783s–1.188s` chime, `2.549s–2.873s` sawtooth buzz, `3.674s–4.105s` arpeggio). FFmpeg `analyze_audio` automatically flagged `maxVolumeDb: 0 dB` / `possibleClipping: true`, visually confirmed by the brick-walled center peak in the generated waveform:
 
-![Audio Waveform exposing 0dB clipping block vs clean chime and arpeggio](./assets/docs/waveform-clipping-demo.png)
+![Audio Waveform exposing 0dB clipping block vs clean chime and arpeggio](https://raw.githubusercontent.com/mohanhanmo-hamu/antigravity-watch-video/main/assets/docs/waveform-clipping-demo.png)
 
 ---
 
-## What's New in `v0.3.0`
-
-1. **Zero-Focus Occlusion-Proof Window Capture (`captureMode: "window_background"`)**: Captures DWM offscreen compositor content directly by `hwnd` or `windowTitle` via `PrintWindow(PW_RENDERFULLCONTENT)` — works even when the target app is completely covered behind other windows (never steals focus; window must not be minimized). Supports window-relative `cropRect` (e.g., record only Antigravity's built-in browser side pane).
-2. **Per-Process Audio Isolation (`audioMode: "process"` + `audioPid`)**: Native Windows 10 20H1+ / Windows 11 `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK` records ONLY the target process tree's audio (no music/browser bleed), gracefully falling back to system loopback on older builds.
-3. **Optional `cua-driver` Synergy**: When `cua-driver` is installed, drive desktop apps in the background while `watch-video` records that exact `window_id` (`hwnd`) + `pid` without stealing focus. Works 100% standalone when `cua-driver` is absent.
-4. **Opt-In Antigravity MCP App Player (`open_video_player`, OFF by Default)**: Recording tools never auto-open playback UI. Open **Watch Video Player** only when you explicitly ask or choose it from the side-pane `+` menu — streams local MP4/PNG safely via app-only chunks into `blob:` URLs with frame-by-frame stepping and click-to-seek waveforms.
-
----
-
-## Installation (5 Options)
+## Quick Start & Installation
 
 ### Prerequisites
 - **Node.js &ge; 20**
 - Any Chromium browser already installed (Chrome, Edge, Brave, or Playwright Chromium) — **no extra browser or Playwright FFmpeg download required**.
 
-### Option 1: Direct Global Install for Antigravity *(Recommended)*
+### Option A: Universal MCP Server via `npx` *(Claude Code, Cursor, Claude Desktop, Gemini CLI, Codex)*
+
+Add to your MCP client config (e.g. Cursor `.cursor/mcp.json`, Claude Desktop `claude_desktop_config.json`, Gemini CLI `settings.json`):
+```json
+{
+  "mcpServers": {
+    "watch-video": {
+      "command": "npx",
+      "args": ["-y", "antigravity-watch-video"]
+    }
+  }
+}
+```
+
+Or add directly in **Claude Code**:
+```bash
+claude mcp add watch-video -- npx -y antigravity-watch-video
+```
+
+> When launched via `npx`, recordings default cleanly to `~/.watch-video/recordings` (override anytime via `WATCH_VIDEO_OUTPUT_DIR`). If you prefer running from source without npm, clone the repo, run `npm install`, and point `"command": "node", "args": ["/abs/path/to/antigravity-watch-video/bin/watch-video.mjs"]`.
+
+### Option B: Full Antigravity Plugin *(MCP + Skill + Routing Rule + Opt-In Side-Pane Player)*
+
+#### 1. Direct Global Install *(Recommended for Antigravity)*
 
 **Windows (PowerShell):**
 ```powershell
@@ -87,35 +102,31 @@ cd ~/.gemini/config/plugins/watch-video && npm install
 
 > Antigravity discovers it automatically on the next turn (no restart needed). On Windows, avoid directory junctions/symlinks inside `~/.gemini/config/plugins/`; if developing from a separate folder, run `.\scripts\install-global.ps1` to sync.
 
-### Option 2: Antigravity CLI (`agy`)
+#### 2. Antigravity CLI (`agy`)
 ```bash
 agy plugin install https://github.com/mohanhanmo-hamu/antigravity-watch-video
 cd ~/.gemini/config/plugins/watch-video && npm install
 ```
 
-### Option 3: One-Prompt Install Inside Antigravity
+#### 3. One-Prompt Install Inside Antigravity
 ```text
 Clone https://github.com/mohanhanmo-hamu/antigravity-watch-video into ~/.gemini/config/plugins/watch-video and run npm install
 ```
 
-### Option 4: Workspace-Scoped Install (Per-Project / Team Sharing)
+#### 4. Workspace-Scoped Install *(Per-Project / Team Sharing)*
 Clone into `.agents/plugins/watch-video` and run `npm install`, or reference a plugins parent folder from `.agents/plugins.json`:
 ```json
 { "entries": [{ "path": "path/to/plugins-parent-dir" }] }
 ```
 
-### Option 5: Standalone MCP Server (Claude Desktop / Cursor / Gemini CLI / Any MCP Client)
-Clone anywhere, run `npm install`, and register in your client's MCP config:
-```json
-{
-  "mcpServers": {
-    "watch-video": {
-      "command": "node",
-      "args": ["/absolute/path/to/antigravity-watch-video/src/mcp-server.mjs"]
-    }
-  }
-}
-```
+---
+
+## Key Capabilities (`v0.3.1`)
+
+1. **Zero-Focus Occlusion-Proof Window Capture (`captureMode: "window_background"`)**: Captures DWM offscreen compositor content directly by `hwnd` or `windowTitle` via `PrintWindow(PW_RENDERFULLCONTENT)` — works even when the target app is completely covered behind other windows (never steals focus; window must not be minimized). Supports window-relative `cropRect` (e.g., record only Antigravity's built-in browser side pane).
+2. **Per-Process Audio Isolation (`audioMode: "process"` + `audioPid`)**: Native Windows 10 20H1+ / Windows 11 `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK` records ONLY the target process tree's audio (no music/browser bleed), gracefully falling back to system loopback on older builds.
+3. **Optional `cua-driver` Synergy**: When `cua-driver` is installed, drive desktop apps in the background while `watch-video` records that exact `window_id` (`hwnd`) + `pid` without stealing focus. Works 100% standalone when `cua-driver` is absent.
+4. **Opt-In Antigravity MCP App Player (`open_video_player`, OFF by Default)**: Recording tools never auto-open playback UI. Open **Watch Video Player** only when you explicitly ask or choose it from the side-pane `+` menu — streams local MP4/PNG safely via app-only chunks into `blob:` URLs with frame-by-frame stepping and click-to-seek waveforms.
 
 ---
 
@@ -156,8 +167,13 @@ Clone anywhere, run `npm install`, and register in your client's MCP config:
 
 ```bash
 npm run build:ui   # Rebuild self-contained MCP App UI bundle (ui/dist/player.html)
-npm test           # Run full MCP stdio smoke test (Web A/V, MCP App streaming, per-PID WASAPI, live background HWND capture)
+npm test           # Run full MCP stdio smoke test (CLI bin, Web A/V, MCP App streaming, per-PID WASAPI, live background HWND capture)
 ```
+
+### Optional Environment Variables
+- `WATCH_VIDEO_BROWSER_PATH` / `WATCH_VIDEO_FFMPEG_PATH` / `WATCH_VIDEO_FFPROBE_PATH`
+- `WATCH_VIDEO_OUTPUT_DIR`: Override default recordings directory
+- `WATCH_VIDEO_PLAYER_HTML`: Custom player HTML bundle path for local UI development
 
 ---
 

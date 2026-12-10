@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mohanhanmo-hamu/antigravity-watch-video",
+  "title": "Watch Video QA",
+  "description": "Video & audio QA MCP server: slow-mo clips, contact sheets, waveforms, and zero-focus capture.",
+  "version": "0.3.1",
+  "repository": {
+    "url": "https://github.com/mohanhanmo-hamu/antigravity-watch-video",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/mohanhanmo-hamu/antigravity-watch-video",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "antigravity-watch-video",
+      "version": "0.3.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

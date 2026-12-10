@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -10,6 +10,7 @@ import { startWindowsWasapiLoopback } from '../src/engines/wasapi-loopback.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const PKG = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'package.json'), 'utf8'));
 const TEST_OUTPUT_DIR = path.join(PLUGIN_ROOT, 'test', 'output');
 
 function parseToolJson(result) {
@@ -113,19 +114,26 @@ async function run() {
   fs.rmSync(TEST_OUTPUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(TEST_OUTPUT_DIR, { recursive: true });
 
+  // Verify CLI bin entry (--version / --help) before launching stdio MCP server
+  const binPath = path.join(PLUGIN_ROOT, 'bin', 'watch-video.mjs');
+  const cliVersion = execFileSync(process.execPath, [binPath, '--version'], { encoding: 'utf8' }).trim();
+  assert.equal(cliVersion, PKG.version, 'CLI --version should match package.json version');
+  const cliHelp = execFileSync(process.execPath, [binPath, '--help'], { encoding: 'utf8' });
+  assert.ok(cliHelp.includes('npx -y antigravity-watch-video'), 'CLI --help should document npx usage');
+
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [path.join(PLUGIN_ROOT, 'src', 'mcp-server.mjs')],
+    args: [binPath],
     cwd: PLUGIN_ROOT,
   });
 
   const client = new Client(
-    { name: 'watch-video-smoke-test', version: '0.3.0' },
+    { name: 'watch-video-smoke-test', version: PKG.version },
     { capabilities: {} }
   );
 
   await client.connect(transport);
-  console.log('1. Connected to watch-video v0.3.0 MCP server over stdio.');
+  console.log(`1. Connected to watch-video v${PKG.version} MCP server via bin/watch-video.mjs over stdio.`);
 
   try {
     const toolsList = await client.listTools();
@@ -158,10 +166,10 @@ async function run() {
 
     // Environment & audio devices
     const envRes = parseToolJson(await client.callTool({ name: 'check_environment', arguments: {} }));
-    assert.equal(envRes.version, '0.3.0');
+    assert.equal(envRes.version, PKG.version);
     assert.equal(envRes.webEngine.ready, true);
     assert.equal(envRes.desktopEngine.ready, true);
-    console.log('4. Environment check v0.3.0 OK:', {
+    console.log(`4. Environment check v${PKG.version} OK:`, {
       zeroFocusBgSupported: envRes.desktopEngine.zeroFocusWindowBackgroundSupported,
       perPidAudioSupported: envRes.desktopEngine.perProcessAudioIsolationSupported,
       playerDefault: envRes.playerUi.defaultBehavior,
@@ -318,7 +326,7 @@ async function run() {
       }
     }
 
-    console.log('\nALL v0.3.0 SMOKE TESTS PASSED!');
+    console.log(`\nALL v${PKG.version} SMOKE TESTS PASSED!`);
   } finally {
     await client.close();
   }
